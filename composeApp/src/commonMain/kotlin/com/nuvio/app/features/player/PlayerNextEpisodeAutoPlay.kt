@@ -32,6 +32,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
     currentProviderId: String? = null,
     currentProviderName: String = "",
     currentStreamLabel: String = "",
+    skipCountdown: Boolean = false,
     onDownloadedEpisodeSelected: (DownloadItem, MetaVideo) -> Unit,
     onEpisodeStreamSelected: (StreamItem, MetaVideo) -> Unit,
     onManualSelectionRequired: (MetaVideo) -> Unit,
@@ -219,7 +220,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
         val selected = selectedStream
         if (selected != null) {
             onSourceNameChanged(selected.addonName)
-            if (!keepCurrentServer) {
+            if (!keepCurrentServer && !skipCountdown) {
                 for (i in 3 downTo 1) {
                     onCountdownChanged(i)
                     delay(1000)

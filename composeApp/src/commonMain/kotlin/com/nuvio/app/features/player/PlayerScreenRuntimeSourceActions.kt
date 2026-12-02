@@ -384,7 +384,13 @@ internal fun PlayerScreenRuntime.switchToDownloadedEpisode(downloadItem: Downloa
     controlsVisible = true
 }
 
-internal fun PlayerScreenRuntime.playNextEpisode() {
+/** [instant]: the viewer tapped Next, so skip the 3-2-1 countdown and go straight away. */
+internal fun PlayerScreenRuntime.playNextEpisode(instant: Boolean = false) {
+    if (instant) {
+        nextEpisodeAutoPlayJob?.cancel()
+        nextEpisodeAutoPlaySearching = false
+        nextEpisodeAutoPlayCountdown = null
+    }
     if (nextEpisodeAutoPlaySearching || nextEpisodeAutoPlayCountdown != null) return
     audioTracks.firstOrNull { it.index == selectedAudioIndex || it.isSelected }?.let(::persistAudioPreference)
     scope.launchPlayerNextEpisodeAutoPlay(
@@ -400,6 +406,7 @@ internal fun PlayerScreenRuntime.playNextEpisode() {
         currentProviderId = activeProviderAddonId,
         currentProviderName = activeProviderName,
         currentStreamLabel = activeStreamTitle,
+        skipCountdown = instant,
         onDownloadedEpisodeSelected = { item, episode -> switchToDownloadedEpisode(item, episode) },
         onEpisodeStreamSelected = { stream, episode -> switchToEpisodeStream(stream, episode) },
         onManualSelectionRequired = { nextVideo ->

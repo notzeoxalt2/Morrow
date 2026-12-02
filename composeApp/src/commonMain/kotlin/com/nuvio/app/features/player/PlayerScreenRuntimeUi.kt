@@ -7,6 +7,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -288,9 +291,10 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
             sizeLabelFormat = streamSizeLabelFormat,
         )
     }
-    val playerControlAddonSubtitles = buildPlayerControlAddonSubtitleItems()
-    val playerControlSubtitleSelection = buildPlayerControlSubtitleSelection()
-    val playerControlAutoSyncCues = buildPlayerControlSubtitleCueItems()
+    // Desktop-only (WebView controls); skip the per-tick work on phones and TV.
+    val playerControlAddonSubtitles = if (com.nuvio.app.isDesktop) buildPlayerControlAddonSubtitleItems() else emptyList()
+    val playerControlSubtitleSelection = if (com.nuvio.app.isDesktop) buildPlayerControlSubtitleSelection() else null
+    val playerControlAutoSyncCues = if (com.nuvio.app.isDesktop) buildPlayerControlSubtitleCueItems() else emptyList()
     val themeColors = MaterialTheme.nuvio.colors
     val selectedEpisodeLabel = episodeStreamsPanelState.selectedEpisode?.let { selected ->
         val selectedCode = selected.playerControlsEpisodeCode()
@@ -483,10 +487,10 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
         submitIntroStatusMessage = submitIntroStatusMessage.orEmpty(),
         showP2pConsent = playerControlsPendingP2pSwitch != null,
         subtitleActiveTab = activeSubtitleTab.name,
-        subtitleLanguageItems = playerControlSubtitleSelection.languages,
-        subtitleOptionItems = playerControlSubtitleSelection.options,
-        selectedSubtitleLanguageKey = playerControlSubtitleSelection.selectedLanguageKey,
-        selectedSubtitleOptionId = playerControlSubtitleSelection.selectedOptionId,
+        subtitleLanguageItems = playerControlSubtitleSelection!!.languages,
+        subtitleOptionItems = playerControlSubtitleSelection!!.options,
+        selectedSubtitleLanguageKey = playerControlSubtitleSelection!!.selectedLanguageKey,
+        selectedSubtitleOptionId = playerControlSubtitleSelection!!.selectedOptionId,
         addonSubtitleItems = playerControlAddonSubtitles,
         isLoadingAddonSubtitles = isLoadingAddonSubtitles,
         selectedAddonSubtitleId = selectedAddonSubtitleId.orEmpty(),
@@ -631,6 +635,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
                 onSnapshot = { snapshot ->
                     if (surfaceSource?.sourceUrl != activeSourceUrl) return@PlatformPlayerSurface
                     playbackSnapshot = snapshot
+                    releaseScrubPinIfReached(snapshot)
                     if (!snapshot.isLoading) initialLoadCompleted = true
                     if (snapshot.isEnded) {
                         shouldPlay = false
@@ -677,6 +682,18 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
                 episodeClassificationLabel = episodeClassificationLabel,
                 episodeClassificationIsFiller = episodeClassificationIsFiller,
             )
+        }
+        // Netflix phones show a brightness bar on the left while the controls are up.
+        val brightnessController = gestureController
+        if (!isDesktop && !com.nuvio.app.isTv && controlsVisible && !playerControlsLocked && brightnessController != null) {
+            Box(Modifier.fillMaxSize()) {
+                NetflixBrightnessSlider(
+                    controller = brightnessController,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = horizontalSafePadding + 18.dp),
+                )
+            }
         }
         RenderPlaybackOverlays(
             runtime = runtime,
@@ -767,7 +784,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             },
             onSourcesClick = if (activeVideoId != null) { { openSourcesPanel() } } else null,
             onEpisodesClick = if (isSeries) { { openEpisodesPanel() } } else null,
-            onNextEpisodeClick = if (nextEpisodeInfo?.hasAired == true) { { playNextEpisode() } } else null,
+            onNextEpisodeClick = if (nextEpisodeInfo?.hasAired == true) { { playNextEpisode(instant = true) } } else null,
             onOpenInExternalPlayer = args.onOpenInExternalPlayer?.let { openExternal ->
                 {
                     val loadedSubtitles = addonSubtitles
@@ -815,8 +832,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                 scrubbingPositionMs = positionMs
             },
             onScrubFinished = { positionMs ->
-                isScrubbingTimeline = false
-                scrubbingPositionMs = null
+                pinScrubTarget(positionMs)
                 playerController?.seekTo(positionMs)
                 showOptimisticSeekPosition(positionMs)
                 scheduleProgressSyncAfterSeek()
@@ -1065,7 +1081,7 @@ private fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: D
         "playNextEpisode" -> {
             if (nextEpisodeInfo?.hasAired == true) {
                 nextEpisodeAutoPlayJob?.cancel()
-                playNextEpisode()
+                playNextEpisode(instant = true)
             }
         }
         "enableP2pForPlayerControls" -> enableP2pForPlayerControls()
@@ -1345,8 +1361,7 @@ private fun PlayerScreenRuntime.handlePlayerControlsScrubChange(positionMs: Long
 
 private fun PlayerScreenRuntime.handlePlayerControlsScrubFinished(positionMs: Long) {
     playerControlsLog.d { "scrubFinished positionMs=$positionMs controller=${playerController != null} ${playerControlLogContext()}" }
-    isScrubbingTimeline = false
-    scrubbingPositionMs = null
+    pinScrubTarget(positionMs)
     playerController?.seekTo(positionMs)
     showOptimisticSeekPosition(positionMs)
     scheduleProgressSyncAfterSeek()
@@ -1833,7 +1848,7 @@ private fun BoxScope.RenderPlaybackOverlays(
             blurUnwatchedEpisodes = metaScreenSettingsUiState.blurUnwatchedEpisodes,
             onPlayNextEpisode = {
                 nextEpisodeAutoPlayJob?.cancel()
-                playNextEpisode()
+                playNextEpisode(instant = true)
             },
             onDismissNextEpisode = {
                 nextEpisodeAutoPlayJob?.cancel()
@@ -2073,3 +2088,21 @@ private fun PlayerScreenRuntime.handleTvRemoteKey(event: androidx.compose.ui.inp
 }
 
 private val EmptyPlayerControlsState = PlayerControlsState()
+
+/** Keep the seek thumb at the chosen spot until the player actually gets there (no snap-back). */
+internal fun PlayerScreenRuntime.pinScrubTarget(positionMs: Long) {
+    isScrubbingTimeline = false
+    scrubbingPositionMs = positionMs
+    scrubPinDeadline = kotlin.time.TimeSource.Monotonic.markNow() + kotlin.time.Duration.parse("10s")
+}
+
+internal fun PlayerScreenRuntime.releaseScrubPinIfReached(snapshot: PlayerPlaybackSnapshot) {
+    val target = scrubbingPositionMs ?: return
+    if (isScrubbingTimeline) return
+    val reached = kotlin.math.abs(snapshot.positionMs - target) <= 1_500L
+    val expired = scrubPinDeadline?.hasPassedNow() ?: true
+    if (snapshot.isEnded || (reached && !snapshot.isLoading) || expired) {
+        scrubbingPositionMs = null
+        scrubPinDeadline = null
+    }
+}

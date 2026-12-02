@@ -390,6 +390,8 @@ private fun FlatEpisodeCatalog(
             DetailEpisodeBoxes(
                 meta = meta,
                 episodes = visibleEpisodes,
+                // "All episodes": number straight through (1..N), never the per-season number.
+                firstNumber = startIndex + 1,
                 preferredSeasonNumber = preferredSeasonNumber,
                 preferredEpisodeNumber = preferredEpisodeNumber,
                 progressByVideoId = progressByVideoId,
@@ -524,6 +526,7 @@ private fun LongEpisodeControls(
 private fun DetailEpisodeBoxes(
     meta: MetaDetails,
     episodes: List<MetaVideo>,
+    firstNumber: Int? = null,
     preferredSeasonNumber: Int?,
     preferredEpisodeNumber: Int?,
     progressByVideoId: Map<String, WatchProgressEntry>,
@@ -536,7 +539,13 @@ private fun DetailEpisodeBoxes(
     }
     EpisodeNumberBoxGrid(
         episodes = episodes,
-        numberOf = { meta.absoluteEpisodeNumber(it.season, it.episode) ?: it.episode },
+        numberOf = { video ->
+            if (firstNumber != null) {
+                firstNumber + episodes.indexOf(video).coerceAtLeast(0)
+            } else {
+                meta.absoluteEpisodeNumber(video.season, video.episode) ?: video.episode
+            }
+        },
         isWatched = { episode ->
             val videoId = buildPlaybackVideoId(
                 parentMetaId = meta.id,

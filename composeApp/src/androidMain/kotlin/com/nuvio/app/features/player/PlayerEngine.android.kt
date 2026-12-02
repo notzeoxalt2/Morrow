@@ -364,6 +364,9 @@ private fun ExoPlayerSurface(
         val trackSelector = DefaultTrackSelector(context).apply {
             var parameters = buildUponParameters()
                 .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
+                .clearVideoSizeConstraints()
+                .setViewportSize(Int.MAX_VALUE, Int.MAX_VALUE, false)
+                .setForceHighestSupportedBitrate(true)
             if (playerSettings.tunnelingEnabled) {
                 parameters = parameters.setTunnelingEnabled(true)
             }
@@ -391,15 +394,12 @@ private fun ExoPlayerSurface(
         }
 
         val loadControl = DefaultLoadControl.Builder()
-            // Keep the player responsive on lower-memory phones while retaining Media3's
-            // normal adaptive buffer window for network variation.
-            .setTargetBufferBytes(if (isLowEndDevice) 32 * MIB else 50 * MIB)
+            .setTargetBufferBytes(if (isLowEndDevice) 64 * MIB else 100 * MIB)
             .setBufferDurationsMs(
-                if (isLowEndDevice) 10_000 else 15_000,
-                if (isLowEndDevice) 50_000 else 70_000,
+                15_000,
+                70_000,
                 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
-                // Resume quickly after a stall instead of waiting for 5 s of buffer.
-                2_500,
+                5_000,
             )
             .build()
 
@@ -550,6 +550,10 @@ private fun ExoPlayerSurface(
         }
 
         val listener = object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                AndroidPlayerAudioBoost.attachExo(exoPlayer, audioSessionId)
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 syncPlayerViewKeepScreenOn()
                 Log.e(
@@ -676,7 +680,9 @@ private fun ExoPlayerSurface(
 
         }
         exoPlayer.addListener(listener)
+        AndroidPlayerAudioBoost.attachExo(exoPlayer, exoPlayer.audioSessionId)
         onDispose {
+            AndroidPlayerAudioBoost.detach(exoPlayer)
             PlayerPictureInPictureManager.registerPausePlaybackCallback(null)
             PlayerPictureInPictureManager.registerTogglePlaybackCallback(null)
             exoPlayer.removeListener(listener)
@@ -971,7 +977,7 @@ private fun ExoPlayerSurface(
             // The media session extrapolates position itself; only re-sync it when the
             // play state changes or the position jumps (seek), not on every tick.
             val previous = lastSessionSync
-            val expectedPosition = previous?.let { it.positionMs + (500L * it.playbackSpeed).toLong() }
+            val expectedPosition = previous?.let { it.positionMs + (250L * it.playbackSpeed).toLong() }
             if (previous == null ||
                 previous.isPlaying != snapshot.isPlaying ||
                 previous.isLoading != snapshot.isLoading ||
@@ -982,7 +988,7 @@ private fun ExoPlayerSurface(
                 nowPlayingController.syncPlayback(snapshot)
             }
             lastSessionSync = snapshot
-            delay(500L)
+            delay(250L)
         }
     }
 
@@ -1275,7 +1281,7 @@ private fun LibmpvPlayerSurface(
             latestOnSnapshot.value(snapshot)
             nowPlayingController?.syncPlayback(snapshot)
             view.keepScreenOn = snapshot.isPlaying || snapshot.isLoading
-            delay(500L)
+            delay(250L)
         }
     }
 

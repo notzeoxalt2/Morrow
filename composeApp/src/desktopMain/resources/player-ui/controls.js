@@ -493,6 +493,7 @@ const send = (type, value = 0) => {
       : (Number(state.positionMs) || 0);
     pendingSeekTargetMs = Math.max(0, Math.min(state.durationMs, base + offset));
     pendingSeekUntil = performance.now() + 8000;
+    pendingSeekIssuedAt = performance.now();
     state.positionMs = pendingSeekTargetMs;
     setProgress(pendingSeekTargetMs, state.durationMs);
   }
@@ -3035,6 +3036,25 @@ let scrubSendTimer = 0;
 let lastScrubSentAt = 0;
 let pendingSeekTargetMs = null;
 let pendingSeekUntil = 0;
+let pendingSeekIssuedAt = 0;
+// Some hosts (e.g. Google "10Gbps" links) ignore byte ranges, so mpv can't jump there and keeps
+// playing from where it was. Detect that instead of showing a target the video never reaches.
+const showSeekUnsupportedNotice = () => {
+  let notice = document.getElementById("seekUnsupportedNotice");
+  if (!notice) {
+    notice = document.createElement("div");
+    notice.id = "seekUnsupportedNotice";
+    notice.style.cssText = "position:fixed;left:50%;bottom:120px;transform:translateX(-50%);" +
+      "background:rgba(20,20,20,.92);color:#fff;padding:12px 18px;border-radius:8px;" +
+      "font:600 15px/1.35 system-ui,sans-serif;z-index:9999;pointer-events:none;" +
+      "border:1px solid rgba(255,255,255,.25);max-width:80vw;text-align:center;transition:opacity .3s";
+    document.body.appendChild(notice);
+  }
+  notice.textContent = "This source can't skip ahead. Open Sources (☁) and pick another one to jump anywhere.";
+  notice.style.opacity = "1";
+  window.clearTimeout(notice._hideTimer);
+  notice._hideTimer = window.setTimeout(() => { notice.style.opacity = "0"; }, 6000);
+};
 const SCRUB_SEND_INTERVAL_MS = 120;
 const flushScrubChange = () => {
   scrubSendTimer = 0;
@@ -3062,6 +3082,7 @@ seek.addEventListener("change", () => {
   scrubPositionMs = rangePositionMs();
   isScrubbing = false;
   pendingSeekTargetMs = scrubPositionMs;
+  pendingSeekIssuedAt = performance.now();
   // A far jump in a 4K file needs a new connection + buffering; keep the thumb on the
   // chosen spot until mpv actually gets there (it used to snap back after 2.5 s).
   pendingSeekUntil = performance.now() + 20000;
@@ -3090,8 +3111,15 @@ window.playerUpdate = update => {
   if (isScrubbing) {
     positionMs = scrubPositionMs;
   } else if (pendingSeekTargetMs !== null) {
+    const seekLoading = Boolean(update.loading || update.isLoading);
+    const sinceSeek = performance.now() - pendingSeekIssuedAt;
     if (Math.abs(positionMs - pendingSeekTargetMs) < 3000 || performance.now() > pendingSeekUntil) {
       pendingSeekTargetMs = null;
+    } else if (sinceSeek > 6000 && !seekLoading && !update.paused &&
+        Math.abs(positionMs - pendingSeekTargetMs) > 15000) {
+      // Playing normally but nowhere near the target: the host doesn't support seeking.
+      pendingSeekTargetMs = null;
+      showSeekUnsupportedNotice();
     } else {
       positionMs = pendingSeekTargetMs;
     }

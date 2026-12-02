@@ -291,15 +291,12 @@ private fun AppUpdateBanner(
             }
 
             if (!state.isDownloading) {
-                IconButton(
+                // "Later" hides the banner for now; it shows again on the next launch.
+                androidx.compose.material3.TextButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.heightIn(min = 40.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(Res.string.action_close),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
+                    Text("Later", color = MaterialTheme.colorScheme.onSurface)
                 }
             }
         }

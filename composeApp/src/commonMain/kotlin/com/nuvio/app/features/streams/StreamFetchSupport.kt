@@ -303,32 +303,79 @@ internal fun List<PluginScraper>.toPluginProviderGroups(
         .sortedBy { it.addonName.lowercase() }
 }
 
-// Best providers start first (they get the first concurrency slots); the rest follow.
-private val preferredStreamProviders = listOf(
-    "4khdhub", "moviebox", "vidbolt", "zxcstream", "movy", "bingr", "vidnest",
-    "hdhub4u", "nxsha", "punkflix", "lookmovie", "vidlink", "desiflix", "dramachi",
+// Ranked from measured results (playable streams, playback speed, load time). The first 12 are
+// the first batch on the streams screen; "Load more providers" walks the same order 12 at a time.
+private val movieProviderRanking = listOf(
+    // First batch (best 12)
+    "4khdhub", "moviebox", "vidbolt", "movy", "bingr", "movieshunt", "yupflix", "zxcstream",
+    "hdhub4u-v2", "vidlink", "punkflix", "castle",
+    // Next
+    "desiflix", "framextv", "vidsrcbuzz", "nxsha", "xpass", "vegamovies", "moviesdrive", "kisskh",
+    "dramachi", "cinemabz", "worldfree4u", "moviesmod-v2", "bollyflix", "purstream", "movix", "rivo",
+    "vidnest", "fibwatch", "netmirror", "onlykdrama", "kissasian", "vidrift", "frembed", "moonflix",
+    "hdhub4u",
 )
 
-private fun String.streamLookupPriority(): Int {
-    val id = substringAfterLast(':').lowercase()
-    val index = preferredStreamProviders.indexOf(id)
-    return if (index >= 0) index else preferredStreamProviders.size
+/** Slow hosts and rarely-returning providers: always last. */
+private val movieProvidersLast = setOf(
+    "allmovieland", "hdtoday", "desicinemas", "devideosrc", "lookmovie", "streamingunity",
+    "cloudypk", "q62", "movieblast", "downloadhub",
+)
+
+private val animeProviderRanking = listOf(
+    // First batch (best 12)
+    "anikage", "justanime", "anv", "animex", "anidap", "yumezone", "zokoanime", "aniclover",
+    "anizone", "hianime-site", "subdubanime", "animeparadise",
+    // Next
+    "animesalt", "anistream", "kickassanime", "reanime", "recloud", "anipm", "anixohindi",
+    "animedubhindi", "toonstream", "anigato", "animeheaven", "saltanime",
+    // Last
+    "animedekho", "ag48anime", "animeworld", "123animehub", "anihosts", "fanime", "rareanimes",
+    "animevilla", "shonen",
+)
+
+private fun PluginScraper.rankId(): String = id.substringAfterLast(':').lowercase()
+
+/** Lower runs earlier. Anime titles use the anime ranking first, then movie providers. */
+private fun PluginScraper.streamLookupPriority(animeTitle: Boolean): Int {
+    val key = rankId()
+    val movieIndex = movieProviderRanking.indexOf(key)
+    val animeIndex = animeProviderRanking.indexOf(key)
+    val movieRank = when {
+        movieIndex >= 0 -> movieIndex
+        key in movieProvidersLast -> 900
+        else -> 500
+    }
+    return if (animeTitle) {
+        when {
+            animeIndex >= 0 -> animeIndex
+            isAnimeProvider() -> 300
+            else -> 1_000 + movieRank
+        }
+    } else {
+        if (animeIndex >= 0 && movieIndex < 0) 600 + animeIndex else movieRank
+    }
 }
 
-/** Start high value sources early, even when a repository contains many scrapers. */
-internal fun List<PluginProviderGroup>.prioritizeStreamLookups(): List<PluginProviderGroup> =
-    withIndex()
+/**
+ * Start the best sources first, even when a repository contains many scrapers: the order here is
+ * the order providers run in, 12 per batch.
+ */
+internal fun List<PluginProviderGroup>.prioritizeStreamLookups(animeFirst: Boolean = false): List<PluginProviderGroup> {
+    fun PluginScraper.priority(): Int = streamLookupPriority(animeFirst)
+    return withIndex()
         .sortedWith(compareBy<IndexedValue<PluginProviderGroup>> { (_, group) ->
-            group.scrapers.minOfOrNull { it.id.streamLookupPriority() } ?: preferredStreamProviders.size
+            group.scrapers.minOfOrNull { it.priority() } ?: Int.MAX_VALUE
         }.thenBy { it.index })
         .map { (_, group) ->
             group.copy(
                 scrapers = group.scrapers.withIndex()
-                    .sortedWith(compareBy<IndexedValue<PluginScraper>> { it.value.id.streamLookupPriority() }
+                    .sortedWith(compareBy<IndexedValue<PluginScraper>> { it.value.priority() }
                         .thenBy { it.index })
                     .map { it.value },
             )
         }
+}
 
 internal fun List<AddonStreamGroup>.toEmptyStateReason(anyLoading: Boolean): StreamsEmptyStateReason? {
     if (anyLoading || any { it.streams.isNotEmpty() }) {
@@ -455,11 +502,15 @@ internal fun PluginRuntimeResult.toStreamItem(
         addonLogo = scraper.logo?.takeIf { it.isNotBlank() } ?: providerLogoUrl(scraper.name),
         streamType = normalizeStreamType(type),
         behaviorHints = if (requestHeaders.isEmpty()) {
-            StreamBehaviorHints()
+            StreamBehaviorHints(morrowCheck = morrowCheck, seekable = seekable, morrowSlow = morrowSlow, morrowSpeedMBps = morrowSpeedMBps)
         } else {
             StreamBehaviorHints(
                 notWebReady = true,
                 proxyHeaders = StreamProxyHeaders(request = requestHeaders),
+                morrowCheck = morrowCheck,
+                seekable = seekable,
+                morrowSlow = morrowSlow,
+                morrowSpeedMBps = morrowSpeedMBps,
             )
         },
         externalSubtitles = subtitles?.map {

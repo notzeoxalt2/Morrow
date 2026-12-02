@@ -726,11 +726,19 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
     }
 
     var nextEpisodePrefetchDispatched by remember(activeVideoId) { mutableStateOf(false) }
-    LaunchedEffect(nextEpisodeInfo, playbackSnapshot.positionMs >= 10_000L) {
+    // Only look up the next episode's streams near the end of this one: running every provider
+    // while the current stream is still buffering made phones stutter and start slowly.
+    // Preload once this episode has played smoothly for a bit (not during the initial buffering),
+    // so "Next Ep." starts instantly from cached links.
+    val nearEndForPrefetch = playbackSnapshot.durationMs > 0L &&
+        !playbackSnapshot.isLoading &&
+        (playbackSnapshot.positionMs >= 90_000L ||
+            playbackSnapshot.durationMs - playbackSnapshot.positionMs <= 6 * 60_000L)
+    LaunchedEffect(nextEpisodeInfo, nearEndForPrefetch) {
         val info = nextEpisodeInfo ?: return@LaunchedEffect
         val curSeason = activeSeasonNumber ?: return@LaunchedEffect
         val curEpisode = activeEpisodeNumber ?: return@LaunchedEffect
-        if (!nextEpisodePrefetchDispatched || playbackSnapshot.positionMs >= 10_000L) {
+        if (nearEndForPrefetch && !nextEpisodePrefetchDispatched) {
             nextEpisodePrefetchDispatched = true
             com.nuvio.app.features.streams.EpisodeStreamPrefetcher.prefetchNextEpisodes(
                 currentType = parentMetaType,

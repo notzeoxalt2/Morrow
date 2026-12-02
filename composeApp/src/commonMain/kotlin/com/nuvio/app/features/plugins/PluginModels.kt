@@ -3,7 +3,8 @@ package com.nuvio.app.features.plugins
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-internal const val PLUGIN_REPOSITORY_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1_000L
+// Providers change often; check GitHub for newer versions at least every hour.
+internal const val PLUGIN_REPOSITORY_REFRESH_INTERVAL_MS = 60 * 60 * 1_000L
 // 30 s: slow but working providers were cut off at 15 s when many run at once.
 internal const val PLUGIN_DEFAULT_EXECUTION_TIMEOUT_MS = 30_000L
 internal const val PLUGIN_EXTENDED_EXECUTION_TIMEOUT_MS = 45_000L
@@ -358,6 +359,13 @@ data class PluginRuntimeResult(
     val infoHash: String? = null,
     val headers: Map<String, String>? = null,
     val subtitles: List<PluginSubtitleResult>? = null,
+    /** Provider's own link check: "ok" | "responds" | "unknown". */
+    val morrowCheck: String? = null,
+    /** false when the provider knows the link can't seek (no byte ranges). */
+    val seekable: Boolean? = null,
+    /** Provider measured the link as slow, and its speed in MB/s when known. */
+    val morrowSlow: Boolean? = null,
+    val morrowSpeedMBps: Double? = null,
 )
 
 @Serializable

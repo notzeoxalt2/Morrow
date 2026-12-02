@@ -206,8 +206,8 @@ internal fun OpeningOverlay(
                     val showHorizontalProgress = progressActive && (logoUrl == null || logoLoadError)
                     // Netflix: the red loading arc always spins under the title art.
                     if (!progressActive && ((logoUrl != null && !logoLoadError) || !title.isNullOrBlank())) {
-                        Spacer(modifier = Modifier.height(28.dp))
-                        com.nuvio.app.core.ui.NetflixSpinner(size = 52.dp)
+                        Spacer(modifier = Modifier.height(18.dp))
+                        com.nuvio.app.core.ui.NetflixSpinner(size = 44.dp)
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                     Crossfade(
@@ -260,11 +260,12 @@ internal fun OpeningOverlay(
         ) { measurables, constraints ->
             val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
             val artworkContent = measurables[0].measure(looseConstraints)
-            val artworkTop = (constraints.maxHeight - artworkContent.height) / 2
+            val statusContent = measurables[1].measure(looseConstraints)
+            // Centre logo + spinner + message as one group so the message never drops
+            // off the bottom on short (landscape phone) screens.
+            val groupHeight = artworkContent.height + statusContent.height
+            val artworkTop = ((constraints.maxHeight - groupHeight) / 2).coerceAtLeast(0)
             val statusTop = artworkTop + artworkContent.height
-            val statusContent = measurables[1].measure(
-                looseConstraints.copy(maxHeight = constraints.maxHeight - statusTop),
-            )
             layout(constraints.maxWidth, constraints.maxHeight) {
                 artworkContent.placeRelative((constraints.maxWidth - artworkContent.width) / 2, artworkTop)
                 statusContent.placeRelative((constraints.maxWidth - statusContent.width) / 2, statusTop)

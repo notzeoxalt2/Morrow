@@ -85,3 +85,47 @@ private val canonicalMediaLookupId = Regex(
 
 private fun isCanonicalMediaLookupId(value: String): Boolean =
     canonicalMediaLookupId.matches(contentParentId(value))
+
+/**
+ * TMDB season/episode counted straight through (season 0 excluded):
+ * Naruto S3E18 = 52 + 52 + 18 = 122.
+ */
+internal fun MetaDetails?.tmdbSequentialEpisode(season: Int?, episode: Int?): Int? {
+    if (this == null || season == null || episode == null || season < 1 || episode < 1) return null
+    val regular = videos.asSequence()
+        .filter { (it.season ?: 0) > 0 && (it.episode ?: 0) > 0 }
+        .map { it.season!! to it.episode!! }
+        .distinct()
+        .toList()
+    if (regular.none { it.first == season && it.second == episode }) return null
+    return regular.count { it.first < season } + episode
+}
+
+/**
+ * When a TMDB show is one long AniList entry, map S/E to that entry's episode number.
+ * Only used when the entry is long enough to hold the whole run (or is an ongoing long-runner),
+ * so shows with one AniList entry per season are not mis-mapped.
+ */
+internal suspend fun singleEntryAnimeCoordinate(
+    meta: MetaDetails?,
+    season: Int?,
+    episode: Int?,
+    aniListId: Int?,
+    title: String?,
+): AnimeEntryCoordinate? {
+    val id = aniListId?.takeIf { it > 0 } ?: return null
+    val absolute = meta.tmdbSequentialEpisode(season, episode) ?: return null
+    val entry = com.nuvio.app.features.anime.AnimeMetadataService.getAniListById(id) ?: return null
+    val totalTmdbEpisodes = meta?.videos.orEmpty()
+        .filter { (it.season ?: 0) > 0 && (it.episode ?: 0) > 0 }
+        .distinctBy { it.season to it.episode }
+        .size
+    val entryEpisodes = entry.episodes
+    val fits = when {
+        entryEpisodes != null -> absolute <= entryEpisodes && entryEpisodes >= totalTmdbEpisodes * 9 / 10
+        // Ongoing long-runners (One Piece, Conan) have no final count on AniList.
+        else -> entry.status.equals("RELEASING", ignoreCase = true) && totalTmdbEpisodes >= 100
+    }
+    if (!fits) return null
+    return AnimeEntryCoordinate(id = id, episode = absolute, title = title)
+}

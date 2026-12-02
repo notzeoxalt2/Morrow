@@ -453,6 +453,7 @@ object SearchRepository {
         ).withUnreleasedFilter()
         val items = rankSearchResults(page.items, query, weight = { it.searchWeight() }) { it.name }
             .filter(MetaPreview::hasSearchArtwork)
+            .withoutSearchJunk(query)
         if (items.isEmpty()) return null
 
         return HomeCatalogSection(
@@ -589,6 +590,13 @@ private data class IndexedSearchResult(
 /** Rows whose best result exactly matches the query come first (e.g. the series row for "breaking bad"). */
 private fun Array<IndexedSearchResult?>.orderedSections(query: String): List<HomeCatalogSection> =
     mapNotNull { result -> result?.section }
+        .let { sections ->
+            // When some catalog has a real title match, hide catalogs that only matched loosely
+            // (a word somewhere in an obscure title): that's what made search look like junk.
+            fun bestTier(section: HomeCatalogSection) =
+                section.items.minOfOrNull { searchMatchTier(it.name, query) ?: Int.MAX_VALUE } ?: Int.MAX_VALUE
+            if (sections.any { bestTier(it) <= 2 }) sections.filter { bestTier(it) <= 2 } else sections
+        }
         .sortedWith(
             compareBy<HomeCatalogSection> { section ->
                 section.items.firstOrNull()?.let { searchMatchTier(it.name, query) } ?: Int.MAX_VALUE
@@ -657,3 +665,22 @@ private fun String.typeSortKey(): String =
         "anime" -> "2_anime"
         else -> "9_$this"
     }
+
+/**
+ * Keep exact / prefix matches; keep loose matches only if people actually watch them
+ * (some rating or popularity), unless the catalog has no metadata to judge by.
+ */
+private fun List<MetaPreview>.withoutSearchJunk(query: String): List<MetaPreview> {
+    val hasMetadata = any { (it.voteCount ?: 0) > 0 || (it.popularity ?: 0.0) > 0.0 || it.imdbRating != null }
+    val strong = filter { (searchMatchTier(it.name, query) ?: Int.MAX_VALUE) <= 2 }
+    val loose = filter { (searchMatchTier(it.name, query) ?: Int.MAX_VALUE) > 2 }
+        .filter { item ->
+            if (!hasMetadata) return@filter true
+            (item.voteCount ?: 0) >= 15 || (item.popularity ?: 0.0) >= 3.0 ||
+                (item.imdbRating?.toDoubleOrNull() ?: 0.0) >= 5.5
+        }
+        .take(if (strong.isNotEmpty()) 12 else 30)
+    // Keep the ranked order.
+    val keep = (strong + loose).toSet()
+    return filter { it in keep }
+}

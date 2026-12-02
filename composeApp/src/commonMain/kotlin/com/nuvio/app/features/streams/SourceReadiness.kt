@@ -16,6 +16,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlin.time.TimeSource
 
 internal enum class SourceReadiness(val label: String) {
+    VERIFIED("● Verified by provider"),
     CHECKING("Checking media URL…"),
     REACHABLE("● URL responds · playback unverified"),
     FAILED("● Media URL unavailable"),
@@ -110,7 +111,11 @@ internal object SourceReadinessChecks {
         if (stream.clientResolve != null) return SourceReadiness.RESOLVE
         // The provider already verified this link (e.g. 4KHDHub's ✅): no need to re-check.
         val label = listOfNotNull(stream.name, stream.title, stream.description).joinToString(" ")
-        if ("✅" in label) return SourceReadiness.REACHABLE
+        when (stream.behaviorHints.morrowCheck?.lowercase()) {
+            "ok" -> return SourceReadiness.VERIFIED
+            "responds" -> return SourceReadiness.REACHABLE
+        }
+        if ("✅" in label) return SourceReadiness.VERIFIED
         val headers = stream.behaviorHints.proxyHeaders?.request.orEmpty()
         val key = buildString {
             append(url)
@@ -123,7 +128,7 @@ internal object SourceReadinessChecks {
         // "Checking media URL…" for 20 s+ while checks queued behind each other.
         return withTimeoutOrNull(4_000) { coordinator.check(key) {
             try {
-                withTimeoutOrNull(2_500) {
+                withTimeoutOrNull(1_500) {
                     val response = httpRequestRaw("GET", url,
                         headers.filterKeys { !it.equals("Range", true) } + ("Range" to "bytes=0-2047"),
                         "", maxResponseBodyBytes = 2048)
@@ -135,11 +140,40 @@ internal object SourceReadinessChecks {
     }
 }
 
+/** Background link check for one card; never delays showing the card. */
 @Composable
-internal fun SourceReadinessBadge(stream: StreamItem) {
+internal fun rememberSourceReadiness(stream: StreamItem): SourceReadiness {
     var status by remember(stream.playableDirectUrl, stream.behaviorHints.proxyHeaders?.request) { mutableStateOf(SourceReadiness.CHECKING) }
     LaunchedEffect(stream.playableDirectUrl, stream.behaviorHints.proxyHeaders?.request) { status = SourceReadinessChecks.check(stream) }
-    Text(status.label, fontSize = 11.sp, color = when (status) {
+    return status
+}
+
+/** Whole-card colour: green = works well, yellow = playable with issues, red = known trouble. */
+internal enum class StreamHealth { NEUTRAL, GOOD, ISSUES, BAD }
+
+internal fun streamHealth(stream: StreamItem, status: SourceReadiness): StreamHealth = when {
+    status == SourceReadiness.FAILED -> StreamHealth.BAD
+    (stream.behaviorHints.morrowSpeedMBps ?: Double.MAX_VALUE) < 0.2 -> StreamHealth.BAD
+    stream.isKnownUnseekable() -> StreamHealth.ISSUES
+    stream.behaviorHints.morrowSlow == true ||
+        (stream.behaviorHints.morrowSpeedMBps ?: Double.MAX_VALUE) < 0.5 -> StreamHealth.ISSUES
+    status == SourceReadiness.VERIFIED -> StreamHealth.GOOD
+    status == SourceReadiness.REACHABLE || status == SourceReadiness.UNKNOWN -> StreamHealth.ISSUES
+    else -> StreamHealth.NEUTRAL
+}
+
+internal fun StreamHealth.tint(): Color? = when (this) {
+    StreamHealth.GOOD -> Color(0xFF2E9E4F)
+    StreamHealth.ISSUES -> Color(0xFFE0A800)
+    StreamHealth.BAD -> Color(0xFFD32F2F)
+    StreamHealth.NEUTRAL -> null
+}
+
+@Composable
+internal fun SourceReadinessBadge(stream: StreamItem, status: SourceReadiness = rememberSourceReadiness(stream)) {
+    val noSeek = if (stream.isKnownUnseekable()) " · No seek" else ""
+    Text(status.label + noSeek, fontSize = 11.sp, color = when (status) {
+        SourceReadiness.VERIFIED -> Color(0xFF46D369)
         SourceReadiness.REACHABLE -> Color(0xFF83D9A3)
         SourceReadiness.FAILED -> Color(0xFFFFA6A6)
         else -> Color(0xFFA8A8A8)

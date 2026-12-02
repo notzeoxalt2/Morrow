@@ -198,6 +198,10 @@ data class StreamBehaviorHints(
     val videoSize: Long? = null,
     val filename: String? = null,
     val proxyHeaders: StreamProxyHeaders? = null,
+    val morrowCheck: String? = null,
+    val seekable: Boolean? = null,
+    val morrowSlow: Boolean? = null,
+    val morrowSpeedMBps: Double? = null,
 )
 
 data class StreamProxyHeaders(
@@ -314,6 +318,10 @@ data class StreamsUiState(
     val isDirectAutoPlayFlow: Boolean = false,
     val showDirectAutoPlayOverlay: Boolean = false,
     val overlayMessage: String? = null,
+    /** Providers held back until "Load more providers" (12 per batch). */
+    val deferredProviderIds: Set<String> = emptySet(),
+    /** Provider id -> "movies" | "anime" section. */
+    val providerSections: Map<String, String> = emptyMap(),
 ) {
     val filteredGroups: List<AddonStreamGroup>
         get() = if (selectedFilter == null) groups

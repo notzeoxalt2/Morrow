@@ -33,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,6 +79,26 @@ internal fun QuickTracksModal(
         overlayTint = Color.Black.copy(alpha = 0.82f),
     ) {
         val consumeClicks = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        // Netflix: pick, then Apply (or Cancel). Choices are held until Apply.
+        var pendingAudio by remember(visible, selectedAudioIndex) { mutableStateOf(selectedAudioIndex) }
+        var pendingSubtitle by remember(visible, selectedSubtitleIndex, selectedAddonSubtitleId) {
+            mutableStateOf(if (selectedAddonSubtitleId == null) selectedSubtitleIndex else Int.MIN_VALUE)
+        }
+        var pendingAddon by remember(visible, selectedAddonSubtitleId) {
+            mutableStateOf(addonSubtitles.firstOrNull { it.matchesSelection(selectedAddonSubtitleId) })
+        }
+        val apply = {
+            if (pendingAudio != selectedAudioIndex) onAudioSelected(pendingAudio)
+            val addon = pendingAddon
+            if (addon != null) {
+                if (!addon.matchesSelection(selectedAddonSubtitleId)) onAddonSubtitleSelected(addon)
+            } else if (pendingSubtitle != Int.MIN_VALUE &&
+                (pendingSubtitle != selectedSubtitleIndex || selectedAddonSubtitleId != null)
+            ) {
+                onSubtitleSelected(pendingSubtitle)
+            }
+            onDismiss()
+        }
         BoxWithConstraints(
             Modifier
                 .fillMaxSize()
@@ -97,41 +118,52 @@ internal fun QuickTracksModal(
             ) {
                 Column(Modifier.weight(1f)) {
                     NetflixTrackHeader(stringResource(Res.string.compose_player_audio))
-                    AudioTrackList(audioTracks, selectedAudioIndex, onAudioSelected)
+                    AudioTrackList(audioTracks, pendingAudio) { pendingAudio = it }
                 }
                 Column(Modifier.weight(1f)) {
                     NetflixTrackHeader(stringResource(Res.string.compose_player_subtitles))
                     SubtitleTrackList(
                         subtitleTracks = subtitleTracks,
-                        selectedSubtitleIndex = selectedSubtitleIndex,
+                        selectedSubtitleIndex = if (pendingAddon == null) pendingSubtitle else Int.MIN_VALUE,
                         addonSubtitles = addonSubtitles,
-                        selectedAddonSubtitleId = selectedAddonSubtitleId,
+                        pendingAddon = pendingAddon,
                         isLoadingAddonSubtitles = isLoadingAddonSubtitles,
-                        onSubtitleSelected = onSubtitleSelected,
-                        onAddonSubtitleSelected = onAddonSubtitleSelected,
+                        onSubtitleSelected = { pendingSubtitle = it; pendingAddon = null },
+                        onAddonSubtitleSelected = { pendingAddon = it },
                         onFetchAddonSubtitles = onFetchAddonSubtitles,
                         onOpenSubtitleSettings = onOpenSubtitleSettings,
                     )
                 }
             }
-            Box(
+            Row(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 14.dp, end = 14.dp)
-                    .size(44.dp)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
-                    .tvFocusOutline(22.dp, strokeWidth = 2.dp)
-                    .clickable(onClick = onDismiss),
-                contentAlignment = Alignment.Center,
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 24.dp, bottom = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(Res.string.action_done),
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp),
-                )
+                NetflixModalButton("Cancel", primary = false, onClick = onDismiss)
+                NetflixModalButton("Apply", primary = true, onClick = apply)
             }
         }
+    }
+}
+
+@Composable
+private fun NetflixModalButton(label: String, primary: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(if (primary) Color.White else Color(0xFF3A3A3A))
+            .tvFocusOutline(24.dp, strokeWidth = 2.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 26.dp, vertical = 11.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (primary) Color.Black else Color.White,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+        )
     }
 }
 
@@ -140,7 +172,7 @@ private fun NetflixTrackHeader(text: String) {
     Text(
         text = text,
         color = Color.White,
-        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 20.sp),
+        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 22.sp),
         modifier = Modifier.padding(start = 34.dp, bottom = 10.dp),
     )
 }
@@ -181,7 +213,7 @@ private fun SubtitleTrackList(
     subtitleTracks: List<SubtitleTrack>,
     selectedSubtitleIndex: Int,
     addonSubtitles: List<AddonSubtitle>,
-    selectedAddonSubtitleId: String?,
+    pendingAddon: AddonSubtitle?,
     isLoadingAddonSubtitles: Boolean,
     onSubtitleSelected: (Int) -> Unit,
     onAddonSubtitleSelected: (AddonSubtitle) -> Unit,
@@ -196,21 +228,21 @@ private fun SubtitleTrackList(
         item {
             QuickTrackChoice(
                 label = stringResource(Res.string.compose_player_none),
-                selected = selectedSubtitleIndex < 0 && selectedAddonSubtitleId == null,
+                selected = pendingAddon == null && selectedSubtitleIndex == -1,
                 onClick = { onSubtitleSelected(-1) },
             )
         }
         items(subtitleTracks, key = { "builtin:${it.index}:${it.id}" }) { track ->
             QuickTrackChoice(
                 label = localizedTrackDisplayName(track.label, track.language, track.index),
-                selected = selectedAddonSubtitleId == null && track.index == selectedSubtitleIndex,
+                selected = pendingAddon == null && track.index == selectedSubtitleIndex,
                 onClick = { onSubtitleSelected(track.index) },
             )
         }
         items(addonSubtitles.withQuickTrackKeys(), key = { it.first }) { (_, subtitle) ->
             QuickTrackChoice(
                 label = subtitle.display.ifBlank { languageLabelForCode(subtitle.language) },
-                selected = subtitle.matchesSelection(selectedAddonSubtitleId),
+                selected = pendingAddon === subtitle || pendingAddon == subtitle,
                 onClick = { onAddonSubtitleSelected(subtitle) },
             )
         }

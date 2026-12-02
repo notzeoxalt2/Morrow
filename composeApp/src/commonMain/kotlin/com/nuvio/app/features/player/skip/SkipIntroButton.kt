@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
@@ -60,20 +61,22 @@ fun SkipIntroButton(
         exit = fadeOut(tween(200)) + scaleOut(tween(200), targetScale = 0.8f),
         modifier = modifier,
     ) {
-        val shape = RoundedCornerShape(if (isTv) 20.dp else 16.dp)
+        // Small Netflix / PC-style pill at the side; TV keeps the big focusable button.
+        val shape = RoundedCornerShape(if (isTv) 20.dp else 6.dp)
         Column(
             modifier = Modifier
                 .width(IntrinsicSize.Max)
-                .heightIn(min = if (isTv) 76.dp else 64.dp)
+                .heightIn(min = if (isTv) 76.dp else 40.dp)
                 .clip(shape)
-                .background(Color(0xFF1E1E1E).copy(alpha = 0.85f))
+                .background(Color(0xFF1E1E1E).copy(alpha = if (isTv) 0.85f else 0.72f))
+                .then(if (isTv) Modifier else Modifier.border(1.5.dp, Color.White.copy(alpha = 0.85f), shape))
                 .then(if (isTv) Modifier.tvFocusOutline(20.dp, strokeWidth = 3.dp) else Modifier)
                 .clickable(role = Role.Button) { onSkip() },
         ) {
             Row(
                 modifier = Modifier.padding(
-                    horizontal = if (isTv) 34.dp else 28.dp,
-                    vertical = if (isTv) 22.dp else 18.dp,
+                    horizontal = if (isTv) 34.dp else 16.dp,
+                    vertical = if (isTv) 22.dp else 9.dp,
                 ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -81,13 +84,14 @@ fun SkipIntroButton(
                     imageVector = Icons.Default.SkipNext,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(if (isTv) 36.dp else 30.dp),
+                    modifier = Modifier.size(if (isTv) 36.dp else 20.dp),
                 )
                 Text(
                     text = skipLabel(lastType),
                     color = Color.White,
-                    fontSize = if (isTv) 23.sp else 19.sp,
-                    modifier = Modifier.padding(start = 8.dp),
+                    fontSize = if (isTv) 23.sp else 14.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = if (isTv) 8.dp else 6.dp),
                 )
             }
         }

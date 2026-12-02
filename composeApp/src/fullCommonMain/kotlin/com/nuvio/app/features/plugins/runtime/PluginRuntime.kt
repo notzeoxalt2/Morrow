@@ -261,6 +261,13 @@ internal object PluginRuntime {
                 infoHash = item.stringOrNull("infoHash"),
                 headers = headers,
                 subtitles = subtitles,
+                morrowCheck = (item["behaviorHints"] as? JsonObject)?.stringOrNull("morrowCheck"),
+                seekable = ((item["behaviorHints"] as? JsonObject)?.get("seekable") as? JsonPrimitive)
+                    ?.contentOrNull?.toBooleanStrictOrNull(),
+                morrowSlow = ((item["behaviorHints"] as? JsonObject)?.get("morrowSlow") as? JsonPrimitive)
+                    ?.contentOrNull?.toBooleanStrictOrNull(),
+                morrowSpeedMBps = ((item["behaviorHints"] as? JsonObject)?.get("morrowSpeedMBps") as? JsonPrimitive)
+                    ?.contentOrNull?.toDoubleOrNull(),
             )
         }
         if (results.isEmpty() && invalidStreamCount > 0) {

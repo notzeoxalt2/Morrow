@@ -32,6 +32,7 @@ import com.nuvio.app.features.plugins.contentParentId
 import com.nuvio.app.features.plugins.pluginContentId
 import com.nuvio.app.features.plugins.animeProviderLookupId
 import com.nuvio.app.features.plugins.animeEntryCoordinate
+import com.nuvio.app.features.plugins.singleEntryAnimeCoordinate
 import com.nuvio.app.features.plugins.usesAniListEntryEpisodeNumbering
 import com.nuvio.app.features.plugins.pluginLookupIdForScraper
 import com.nuvio.app.features.plugins.isAnimeProvider
@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -85,6 +87,12 @@ object StreamsRepository {
         val startedAtMark: kotlin.time.TimeSource.Monotonic.ValueTimeMark,
     )
     @kotlin.concurrent.Volatile private var lastLoad: LastLoad? = null
+    /** Provider groups allowed to run; everything else waits for its section's "Load more". */
+    private val releasedProviderIds = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+    /** Ranked provider order per section ("movies" / "anime") with each group's scraper count. */
+    @kotlin.concurrent.Volatile private var sectionOrder: Map<String, List<Pair<String, Int>>> = emptyMap()
+    @kotlin.concurrent.Volatile private var primarySection: String = "movies"
+    private var secondaryStartJob: Job? = null
     private var providerWatcherStarted = false
 
     private fun enabledScraperIds(): Set<String> =
@@ -220,7 +228,7 @@ object StreamsRepository {
             manualSelection = manualSelection,
         )
         val requestKey = "$requestToken::pluginsGrouped=${pluginUiState.groupStreamsByRepository}" +
-            "::providers=${pluginUiState.scrapers.map { Triple(it.id, it.version, it.enabled) }.hashCode()}"
+            "::providers=${pluginUiState.scrapers.map { it.id to it.enabled }.hashCode()}"
         val currentState = _uiState.value
         if (
             !forceRefresh &&
@@ -381,9 +389,22 @@ object StreamsRepository {
         val pluginProviderGroups = pluginScrapers.toPluginProviderGroups(
             repositories = pluginUiState.repositories,
             groupByRepository = false,
-        ).prioritizeStreamLookups()
+        ).prioritizeStreamLookups(animeFirst = isAnime)
 
         val offlineAnimeGroups = emptyList<AddonStreamGroup>()
+        // Two sections, each loading its best 12 providers at a time. Running every provider at once
+        // starved the slower half (they came back empty). The title's own section starts at once;
+        // for movies the anime section follows a few seconds later, for anime the movie section
+        // waits until it's opened.
+        val providerSectionById = pluginProviderGroups.associate { group ->
+            group.addonId to if (group.scrapers.any { it.isAnimeProvider() }) "anime" else "movies"
+        }
+        sectionOrder = pluginProviderGroups
+            .groupBy { providerSectionById.getValue(it.addonId) }
+            .mapValues { (_, groups) -> groups.map { it.addonId to it.scrapers.size.coerceAtLeast(1) } }
+        primarySection = if (isAnime) "anime" else "movies"
+        val firstRelease = nextBatch(primarySection, emptySet())
+        val deferredAtStart = pluginProviderGroups.map { it.addonId }.toSet() - firstRelease
 
 
         val streamAddons = installedAddons
@@ -423,7 +444,9 @@ object StreamsRepository {
                 streams = emptyList(),
                 isLoading = true,
             )
-        } + pluginProviderGroups.map { it.toLoadingStreamGroup() } + offlineAnimeGroups).distinctBy { it.addonId }
+        } + pluginProviderGroups.map { group ->
+            group.toLoadingStreamGroup().copy(isLoading = group.addonId !in deferredAtStart)
+        } + offlineAnimeGroups).distinctBy { it.addonId }
         val initialGroups = StreamAutoPlaySelector.orderAddonStreams(allPlaceholders, installedAddonOrder)
         val cachedById = cachedSessionStreams?.associateBy { it.addonId }.orEmpty()
         val populatedInitialGroups = initialGroups.map { group ->
@@ -433,8 +456,28 @@ object StreamsRepository {
             } else group
         }
         val isInitiallyLoading = populatedInitialGroups.any { it.isLoading }
+        releasedProviderIds.value = firstRelease
+        secondaryStartJob?.cancel()
+        if (isAnime && sectionOrder["movies"].orEmpty().isNotEmpty()) {
+            // Anime titles: movie sites often carry anime too, so their best 12 follow once the anime
+            // batch settles (or a few seconds in). Movie titles never auto-run anime providers:
+            // they almost never have results there ("Load anime providers" runs them on demand).
+            secondaryStartJob = scope.launch {
+                withTimeoutOrNull(SECONDARY_SECTION_DELAY_MS) {
+                    _uiState.first { state ->
+                        state.requestToken == requestToken && state.groups
+                            .filter { providerSectionById[it.addonId] == "anime" }
+                            .none { it.isLoading }
+                    }
+                }
+                if (_uiState.value.requestToken == requestToken) startSectionIfIdle("movies")
+            }
+        }
         _uiState.value = StreamsUiState(
             requestToken = requestToken,
+            deferredProviderIds = deferredAtStart,
+            providerSections = providerSectionById,
+            selectedFilter = if (isAnime) "category:anime" else null,
             groups = populatedInitialGroups,
             activeAddonIds = populatedInitialGroups.map { it.addonId }.toSet(),
             isAnyLoading = isInitiallyLoading,
@@ -553,7 +596,7 @@ object StreamsRepository {
                             episode = episode,
                             parentMetaId = parentMetaId,
                             groups = updated,
-                            isComplete = !anyLoading,
+                            isComplete = !anyLoading && current.deferredProviderIds.isEmpty(),
                             sourceScope = streamCacheScope,
                         )
                     }
@@ -564,6 +607,7 @@ object StreamsRepository {
                     )
                 }
                 updateAutoPlayAfterStreamsChanged()
+                maybeAutoLoadMore()
             }
 
             fun publishAddonGroupAfterCacheCheck(group: AddonStreamGroup) {
@@ -673,6 +717,26 @@ object StreamsRepository {
             }
 
             val pluginSemaphore = Semaphore(permits = MAX_CONCURRENT_PLUGIN_STREAM_LOOKUPS)
+            // Long single-entry anime (Naruto, One Piece, Bleach, Conan…): TMDB splits one AniList
+            // entry into seasons, and the season crosswalk often has no exact hit for later seasons
+            // (it uses TVDB seasons). Fall back to counting TMDB episodes straight through.
+            val singleEntryFallback = if (isAnime && (season ?: 0) > 1) {
+                async {
+                    resolveOptionalStreamMetadata(
+                        label = "single-entry mapping S${season ?: 1}E${episode ?: 1}",
+                        timeoutMillis = ANIME_MAPPING_LOOKUP_TIMEOUT_MS,
+                    ) {
+                        singleEntryAnimeCoordinate(
+                            meta = meta,
+                            season = season,
+                            episode = episode,
+                            aniListId = animeProviderAniListId?.await()
+                                ?: AnimeMetadataService.resolveAniListId(meta, metaTitle, fallbackMediaLookupId),
+                            title = metaTitle,
+                        )
+                    }
+                }
+            } else null
             val absoluteAnimeEpisodeDeferred = if (
                 isAnime && pluginScrapers.any {
                     it.requiresVerifiedAbsoluteAnimeEpisode(season, absoluteAnimeEpisode, isAnime) ||
@@ -688,7 +752,7 @@ object StreamsRepository {
                             id = resolvedParentId,
                             season = season,
                             episode = episode,
-                        )
+                        ) ?: singleEntryFallback?.await()?.episode
                     }
                 }
             } else {
@@ -703,6 +767,7 @@ object StreamsRepository {
                         timeoutMillis = ANIME_MAPPING_LOOKUP_TIMEOUT_MS,
                     ) {
                         MetaDetailsRepository.awaitAnimeEntryCoordinate(resolvedParentId, season, episode, timeoutMs = ANIME_MAPPING_LOOKUP_TIMEOUT_MS)
+                            ?: singleEntryFallback?.await()
                     }
                 }
             } else null
@@ -713,6 +778,9 @@ object StreamsRepository {
                     // ordinary launches, scheduler races let low-priority providers
                     // occupy every slot before the preferred sources even start.
                     providerLookupJobs += launch(start = CoroutineStart.UNDISPATCHED) {
+                        if (providerGroup.addonId !in releasedProviderIds.value) {
+                            releasedProviderIds.first { providerGroup.addonId in it }
+                        }
                         val completion = try {
                         // Only AniList-entry adapters need the installment crosswalk.
                         // Season-local and flat/absolute adapters can begin immediately.
@@ -906,7 +974,7 @@ object StreamsRepository {
                                     episode = episode,
                                     parentMetaId = parentMetaId,
                                     groups = updated,
-                                    isComplete = !anyLoading,
+                                    isComplete = !anyLoading && current.deferredProviderIds.isEmpty(),
                                     sourceScope = streamCacheScope,
                                 )
                             }
@@ -917,6 +985,7 @@ object StreamsRepository {
                             )
                         }
                         updateAutoPlayAfterStreamsChanged()
+                        maybeAutoLoadMore()
                     }
 
                 }
@@ -979,6 +1048,10 @@ object StreamsRepository {
 
     fun selectFilter(addonId: String?) {
         _uiState.update { it.copy(selectedFilter = addonId) }
+        when (addonId) {
+            // Opening a tab shows it; anime providers for movie titles start only from their button.
+            "category:movies-series" -> startSectionIfIdle("movies")
+        }
     }
 
     fun consumeAutoPlay() {
@@ -1012,6 +1085,68 @@ object StreamsRepository {
             )
         }
         return hasNext
+    }
+
+    /** Next up-to-12 scrapers (whole provider groups) of [section] that haven't been released. */
+    private fun nextBatch(section: String, released: Set<String>): Set<String> {
+        val batch = mutableSetOf<String>()
+        var count = 0
+        for ((id, scrapers) in sectionOrder[section].orEmpty()) {
+            if (id in released) continue
+            if (count > 0 && count + scrapers > PROVIDER_BATCH_SIZE) break
+            batch += id
+            count += scrapers
+        }
+        return batch
+    }
+
+    /** Section shown now: the selected Movies/Anime chip, otherwise the title's own section. */
+    private fun activeSection(state: StreamsUiState = _uiState.value): String = when (state.selectedFilter) {
+        "category:anime" -> "anime"
+        "category:movies-series" -> "movies"
+        else -> primarySection
+    }
+
+    /** Providers of [section] still waiting for "Load more". */
+    fun deferredCount(section: String, state: StreamsUiState = _uiState.value): Int =
+        state.deferredProviderIds.count { state.providerSections[it] == section }
+
+    /** Start [section]'s first batch if none of its providers has run yet (opening its tab). */
+    private fun startSectionIfIdle(section: String) {
+        val released = releasedProviderIds.value
+        val ids = sectionOrder[section].orEmpty().map { it.first }
+        if (ids.isEmpty() || ids.any { it in released }) return
+        loadMoreProviders(section)
+    }
+
+    /** Start the next 12 providers of the shown section (or [section]). One batch at a time per section. */
+    fun loadMoreProviders(section: String? = null) {
+        val state = _uiState.value
+        val target = section ?: activeSection(state)
+        val sectionRunning = state.groups.any { state.providerSections[it.addonId] == target && it.isLoading }
+        if (section == null && sectionRunning) return
+        val next = nextBatch(target, releasedProviderIds.value)
+        if (next.isEmpty()) return
+        _uiState.update { current ->
+            current.copy(
+                groups = current.groups.map { group ->
+                    if (group.addonId in next) group.copy(isLoading = true) else group
+                },
+                deferredProviderIds = current.deferredProviderIds - next,
+                isAnyLoading = true,
+                emptyStateReason = null,
+            )
+        }
+        releasedProviderIds.value = releasedProviderIds.value + next
+    }
+
+    /** When the shown section settles with almost nothing, start its next batch by itself. */
+    internal fun maybeAutoLoadMore() {
+        val state = _uiState.value
+        val section = activeSection(state)
+        val sectionGroups = state.groups.filter { state.providerSections[it.addonId] == section }
+        if (sectionGroups.any { it.isLoading } || deferredCount(section, state) == 0) return
+        if (sectionGroups.sumOf { it.streams.size } < AUTO_LOAD_MORE_BELOW_STREAMS) loadMoreProviders(section)
     }
 
     fun cancelLoading() {
@@ -1061,3 +1196,8 @@ private suspend fun <T> retryProviderOnce(attempt: suspend () -> Result<T>): Res
     val second = attempt()
     return if (second.isSuccess) second else first
 }
+
+/** Providers started per batch on the streams screen ("Load more providers" starts the next). */
+internal const val PROVIDER_BATCH_SIZE = 12
+private const val AUTO_LOAD_MORE_BELOW_STREAMS = 5
+private const val SECONDARY_SECTION_DELAY_MS = 3_000L

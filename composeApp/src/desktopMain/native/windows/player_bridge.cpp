@@ -1647,9 +1647,10 @@ private:
             initialStartSeconds = initialPositionMs > 0 ? (double)initialPositionMs / 1000.0 : 0.0;
 
             setMpvOptionStringLocked("config", "no");
-            // Some hosts don't advertise range support, so mpv treated those files as
-            // "seek only inside the buffer" and far drags snapped back. Always try.
-            setMpvOptionStringLocked("force-seekable", "yes");
+            // Not forcing seekability: hosts that honour byte ranges are detected by mpv
+            // itself, and forcing it on hosts that ignore ranges (e.g. Google "10Gbps" links)
+            // made seeks/resumes download the file from the start. Those links are labelled
+            // "No seek" by providers and auto-play avoids them.
             // Small warnings-only log so a failed seek/stream leaves evidence:
             // %LOCALAPPDATA%\Morrow\logs\mpv.log
             if (const char *localAppData = std::getenv("LOCALAPPDATA")) {

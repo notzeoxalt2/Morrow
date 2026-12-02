@@ -71,6 +71,8 @@ internal fun StreamCard(
     val badgeImages = stream.badges.filter { it.imageURL.isNotBlank() }
     val hasBadges = badgeImages.isNotEmpty() || (showFileSizeBadges && stream.behaviorHints.videoSize != null)
     var cardPositionInRoot by remember { mutableStateOf(Offset.Zero) }
+    val readiness = rememberSourceReadiness(stream)
+    val healthTint = streamHealth(stream, readiness).tint()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -83,21 +85,25 @@ internal fun StreamCard(
             )
             .clip(cardShape)
             .background(
-                if (isCurrent) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                } else {
-                    Color.White.copy(alpha = 0.05f)
+                when {
+                    isCurrent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                    healthTint != null -> healthTint.copy(alpha = 0.14f)
+                    else -> Color.White.copy(alpha = 0.05f)
                 },
             )
             .then(
-                if (isCurrent) {
-                    Modifier.border(
+                when {
+                    isCurrent -> Modifier.border(
                         width = 1.dp,
                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.52f),
                         shape = cardShape,
                     )
-                } else {
-                    Modifier
+                    healthTint != null -> Modifier.border(
+                        width = 1.dp,
+                        color = healthTint.copy(alpha = 0.55f),
+                        shape = cardShape,
+                    )
+                    else -> Modifier
                 },
             )
             .then(
@@ -146,7 +152,7 @@ internal fun StreamCard(
                 }
             }
 
-            SourceReadinessBadge(stream)
+            SourceReadinessBadge(stream, readiness)
 
             if (stream.sameLinkAlsoOn.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(2.dp))

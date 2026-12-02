@@ -309,7 +309,13 @@ actual object PluginRepository {
                     if (state.repositories.none { it.manifestUrl == manifestUrl }) return@update state
                     result.fold(
                         onSuccess = { (repo, scrapers) ->
-                            StreamSessionCache.clear()
+                            // Only drop cached stream results when some provider's code actually changed.
+                            val oldVersions = state.scrapers
+                                .filter { it.repositoryUrl.equals(manifestUrl, ignoreCase = true) }
+                                .associate { it.id to it.version }
+                            if (scrapers.any { oldVersions[it.id] != it.version } || oldVersions.size != scrapers.size) {
+                                StreamSessionCache.clear()
+                            }
                             val updatedRepos = state.repositories.map { existing ->
                                 if (existing.manifestUrl == manifestUrl) repo else existing
                             }
@@ -723,7 +729,9 @@ actual object PluginRepository {
         val missingScraperCode = installedScraperCount < repository.scraperCount
         return when {
             repository.scraperCount <= 0 || missingScraperCode -> true
-            bundledManifest != null -> isBundledPluginRepositoryRefreshDue(repository.version, bundledVersion)
+            // Built-in providers still update from GitHub: the bundle only covers the first launch.
+            bundledManifest != null -> isBundledPluginRepositoryRefreshDue(repository.version, bundledVersion) ||
+                isPluginRepositoryRefreshDue(repository.lastUpdated, nowEpochMs)
             else -> isPluginRepositoryRefreshDue(repository.lastUpdated, nowEpochMs)
         }
     }

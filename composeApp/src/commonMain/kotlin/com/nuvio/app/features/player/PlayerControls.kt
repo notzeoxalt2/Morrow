@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.MoreVert
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -329,7 +330,8 @@ internal fun PlayerControlsShell(
                         onSourcesClick = onSourcesClick,
                         onEpisodesClick = onEpisodesClick,
                         onNextEpisodeClick = onNextEpisodeClick,
-                        onLockToggle = if (isTv) null else onLockToggle,
+                        // Netflix phones keep Lock at the top right, not in the bottom row.
+                        onLockToggle = null,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
@@ -667,9 +669,12 @@ private fun PlayerHeader(
     val typeScale = MaterialTheme.nuvioTypeScale
     // Phones use the Netflix mobile top bar: back, centered title, small icons.
     val netflixPhoneLayout = !isTv && !isDesktop
+    // Netflix phones: the title always shows with the controls; the age rating only shows
+    // while the controls are hidden, so the two never overlap.
+    val showMetadata = showActions && (netflixPhoneLayout || !showParentalGuide)
     val metadataAlpha by animateFloatAsState(
-        targetValue = if (!showParentalGuide && showActions) 1f else 0f,
-        animationSpec = tween(durationMillis = if (!showParentalGuide && showActions) 260 else 160),
+        targetValue = if (showMetadata) 1f else 0f,
+        animationSpec = tween(durationMillis = if (showMetadata) 260 else 160),
         label = "playerHeaderMetadataAlpha",
     )
     Column(modifier = modifier) {
@@ -692,7 +697,7 @@ private fun PlayerHeader(
             }
             Box(
                 modifier = Modifier.weight(1f).padding(top = 6.dp),
-                contentAlignment = if (netflixPhoneLayout) Alignment.TopCenter else Alignment.TopStart,
+                contentAlignment = Alignment.TopStart,
             ) {
                 if (netflixPhoneLayout) {
                     val episodeCode = if (seasonNumber != null && episodeNumber != null) {
@@ -709,11 +714,11 @@ private fun PlayerHeader(
                     }
                     Text(
                         text = line,
-                        style = typeScale.titleMd.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                        style = typeScale.titleMd.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
                         color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Start,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 6.dp)
@@ -778,10 +783,33 @@ private fun PlayerHeader(
                     isVisible = showParentalGuide,
                     onAnimationComplete = onParentalGuideAnimationComplete,
                     contentPadding = PaddingValues(0.dp),
+                    // Top-left corner like Netflix; the phone title box centres its content.
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .graphicsLayer { alpha = if (netflixPhoneLayout && showActions) 0f else 1f },
                 )
             }
 
-            if (showActions) {
+            if (showActions && netflixPhoneLayout) {
+                // Netflix keeps the top bar clean: everything extra lives behind one menu.
+                NetflixPhoneMoreMenu(
+                    buttonSize = metrics.headerIconSize + 16.dp,
+                    iconSize = metrics.headerIconSize,
+                    onQualityClick = onQualityClick,
+                    onResizeModeClick = onResizeModeClick,
+                    onVideoSettingsClick = onVideoSettingsClick,
+                    onOpenInExternalPlayer = onOpenInExternalPlayer,
+                    onSubmitIntroClick = onSubmitIntroClick,
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                PlayerHeaderIconButton(
+                    icon = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                    contentDescription = stringResource(Res.string.compose_player_lock_controls),
+                    buttonSize = metrics.headerIconSize + 16.dp,
+                    iconSize = metrics.headerIconSize + 2.dp,
+                    onClick = onLockToggle,
+                )
+            } else if (showActions) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -847,6 +875,51 @@ private fun PlayerHeader(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetflixPhoneMoreMenu(
+    buttonSize: androidx.compose.ui.unit.Dp,
+    iconSize: androidx.compose.ui.unit.Dp,
+    onQualityClick: (() -> Unit)?,
+    onResizeModeClick: (() -> Unit)?,
+    onVideoSettingsClick: (() -> Unit)?,
+    onOpenInExternalPlayer: (() -> Unit)?,
+    onSubmitIntroClick: (() -> Unit)?,
+) {
+    val items = listOfNotNull(
+        onQualityClick?.let { "Video quality" to it },
+        onResizeModeClick?.let { "Fit / Fill screen" to it },
+        onVideoSettingsClick?.let { "Player settings" to it },
+        onOpenInExternalPlayer?.let { "Open in another player" to it },
+        onSubmitIntroClick?.let { "Submit intro time" to it },
+    )
+    if (items.isEmpty()) return
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        PlayerHeaderIconButton(
+            icon = androidx.compose.material.icons.Icons.Rounded.MoreVert,
+            contentDescription = "More",
+            buttonSize = buttonSize,
+            iconSize = iconSize,
+            onClick = { expanded = true },
+        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = Color(0xFF262626),
+        ) {
+            items.forEach { (label, action) ->
+                DropdownMenuItem(
+                    text = { Text(label, color = Color.White) },
+                    onClick = {
+                        expanded = false
+                        action()
+                    },
+                )
             }
         }
     }
@@ -951,7 +1024,8 @@ private fun SideControlButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = Color.White,
-            modifier = Modifier.size(metrics.playIconSize),
+            // Netflix phones use big +/-10 buttons.
+            modifier = Modifier.size(if (!isTv && !isDesktop) metrics.playIconSize * 1.2f else metrics.playIconSize),
         )
     }
 }
@@ -970,7 +1044,7 @@ internal fun PlayPauseControlButton(
     }
 
     // Netflix phones: the play/pause glyph is clearly larger than the +/-10 buttons.
-    val iconSize = if (!isTv && !isDesktop) metrics.playIconSize * 1.4f else metrics.playIconSize
+    val iconSize = if (!isTv && !isDesktop) metrics.playIconSize * 1.55f else metrics.playIconSize
     Box(
         modifier = Modifier
             .clip(CircleShape)
@@ -1104,6 +1178,13 @@ private fun ProgressControls(
                             )
                         }
                     }
+                    if (onEpisodesClick != null) {
+                        PlayerActionPillButton(
+                            label = stringResource(Res.string.compose_player_episodes),
+                            painter = episodesPainter,
+                            onClick = onEpisodesClick,
+                        )
+                    }
                     PlayerActionPillButton(
                         label = "${stringResource(Res.string.compose_player_audio)} & ${stringResource(Res.string.compose_player_subtitles)}",
                         painter = subtitlesPainter,
@@ -1116,16 +1197,9 @@ private fun ProgressControls(
                             onClick = onSourcesClick,
                         )
                     }
-                    if (onEpisodesClick != null) {
-                        PlayerActionPillButton(
-                            label = stringResource(Res.string.compose_player_episodes),
-                            painter = episodesPainter,
-                            onClick = onEpisodesClick,
-                        )
-                    }
                     if (onNextEpisodeClick != null) {
                         PlayerActionPillButton(
-                            label = stringResource(Res.string.player_next_episode),
+                            label = if (isTv || isDesktop) stringResource(Res.string.player_next_episode) else "Next Ep.",
                             painter = painterResource(Res.drawable.morrow_tv_skip_next),
                             onClick = onNextEpisodeClick,
                         )
@@ -1427,7 +1501,7 @@ private fun PlayerActionPillButton(
     val iconSize = when {
         isTv -> 28.dp
         isDesktop -> 22.dp
-        else -> 22.dp
+        else -> 20.dp
     }
     Row(
         modifier = Modifier
@@ -1439,7 +1513,7 @@ private fun PlayerActionPillButton(
                 horizontal = if (isDesktop) 10.dp else 12.dp,
                 vertical = if (isTv) 14.dp else if (isDesktop) 10.dp else 12.dp,
             ),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isTv || isDesktop) 8.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when {
@@ -1460,8 +1534,9 @@ private fun PlayerActionPillButton(
         Text(
             text = label,
             style = MaterialTheme.nuvioTypeScale.labelSm.copy(
-                fontSize = if (isDesktop) 14.sp else if (isTv) 18.sp else 15.sp,
-                fontWeight = FontWeight.Bold,
+                // Netflix phone labels are small and medium weight, not bold.
+                fontSize = if (isDesktop) 14.sp else if (isTv) 18.sp else 13.sp,
+                fontWeight = if (isTv || isDesktop) FontWeight.Bold else FontWeight.Medium,
             ),
             color = Color.White,
             maxLines = 1,

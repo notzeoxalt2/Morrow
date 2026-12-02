@@ -112,7 +112,7 @@ private fun buildAddonHttpClient(cache: Cache? = null): OkHttpClient =
         .dns(IPv4FirstDns())
         // Default OkHttp allows 5 parallel calls per host; dozens of providers share TMDB/AniList.
         .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 192; maxRequestsPerHost = 24 })
-        .connectTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)

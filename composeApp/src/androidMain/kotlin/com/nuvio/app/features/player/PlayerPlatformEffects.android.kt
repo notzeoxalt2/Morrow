@@ -185,7 +185,7 @@ private class AndroidPlayerGestureController(
     override fun currentVolume(): PlayerAudioLevel {
         val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).coerceIn(0, maxVolume)
-        val fraction = currentVolume.toFloat() / maxVolume.toFloat()
+        val fraction = currentVolume.toFloat() / maxVolume.toFloat() * AndroidPlayerAudioBoost.multiplier()
         return PlayerAudioLevel(
             fraction = fraction,
             isMuted = currentVolume == 0,
@@ -193,15 +193,23 @@ private class AndroidPlayerGestureController(
     }
 
     override fun setVolume(level: Float): PlayerAudioLevel {
+        val clampedLevel = level.coerceIn(0f, MAX_AUDIO_BOOST)
         val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val targetVolume = (level.coerceIn(0f, 1f) * maxVolume.toFloat())
-            .roundToInt()
-            .coerceIn(0, maxVolume)
-        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVolume, 0)
-        val fraction = targetVolume.toFloat() / maxVolume.toFloat()
+        if (clampedLevel <= 1f) {
+            AndroidPlayerAudioBoost.setMultiplier(1f)
+            val targetVolume = (clampedLevel * maxVolume.toFloat())
+                .roundToInt()
+                .coerceIn(0, maxVolume)
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVolume, 0)
+            return PlayerAudioLevel(
+                fraction = targetVolume.toFloat() / maxVolume.toFloat(),
+                isMuted = targetVolume == 0,
+            )
+        }
+        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxVolume, 0)
         return PlayerAudioLevel(
-            fraction = fraction,
-            isMuted = targetVolume == 0,
+            fraction = AndroidPlayerAudioBoost.setMultiplier(clampedLevel),
+            isMuted = false,
         )
     }
 

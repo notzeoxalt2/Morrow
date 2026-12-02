@@ -189,6 +189,20 @@ object StreamAutoPlaySelector {
                 .filter { it.isAutoPlayable(debridEnabled, activeResolverProviderId) }
                 .filterNot { it == preferredStream }
                 .forEach(::add)
+        }.let { ready ->
+            // Phones: auto-play the best stream up to 1080p. 4K remuxes (often 8+ GB HDR HEVC)
+            // made phones slow to start, stutter and churn memory. 4K stays one tap away in
+            // the list; TV and PC keep picking 4K first.
+            // Links that can't seek/resume (e.g. Google "10Gbps" files that ignore byte ranges,
+            // labelled "No seek" by the provider) only when nothing better is available:
+            // resuming on them meant downloading the file from the start.
+            val phone = !com.nuvio.app.isTv && !com.nuvio.app.isDesktop
+            ready.sortedWith(
+                compareBy<StreamItem>(
+                    { if (it.isKnownUnseekable()) 1 else 0 },
+                    { if (phone && streamQualityRank(it) > 1080) 1 else 0 },
+                ),
+            )
         }
         val selected = readyStreams.firstOrNull()
         if (selected != null) {
@@ -247,3 +261,15 @@ data class StreamAutoPlayEvaluation(
     val readyStreams: List<StreamItem> = emptyList(),
     val hasPendingDebridCandidate: Boolean = false,
 )
+
+private val noSeekLabel = Regex("\\bno[ -]?seek\\b", RegexOption.IGNORE_CASE)
+
+/** Provider marked the link as not supporting byte-range seeking ("No seek"). */
+private val noRangeHosts = listOf(
+    "video-downloads.googleusercontent.com", "busycdn.instadl.rest", "warmsquare.top", "anigato.lol",
+)
+
+internal fun StreamItem.isKnownUnseekable(): Boolean =
+    behaviorHints.seekable == false ||
+        playableDirectUrl?.let { url -> noRangeHosts.any { url.contains(it, ignoreCase = true) } } == true ||
+        noSeekLabel.containsMatchIn(listOfNotNull(name, title, description).joinToString(" "))

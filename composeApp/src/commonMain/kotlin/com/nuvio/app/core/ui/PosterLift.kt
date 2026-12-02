@@ -46,14 +46,30 @@ internal fun Modifier.tvFocusOutline(
         .drawWithContent {
             drawContent()
             if (focused.value) {
-                val stroke = strokeWidth.toPx()
-                val inset = stroke
+                // TV focus must be obvious from the couch: brighten the item, then a thick white
+                // ring with a dark inner edge so it also shows on white buttons.
+                val radius = cornerRadius.toPx()
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.16f),
+                    cornerRadius = CornerRadius(radius),
+                )
+                val stroke = maxOf(strokeWidth, 3.dp).toPx() + 1.dp.toPx()
+                val inset = stroke / 2
                 drawRoundRect(
                     color = Color.White,
                     topLeft = Offset(inset, inset),
                     size = Size(size.width - inset * 2, size.height - inset * 2),
-                    cornerRadius = CornerRadius((cornerRadius - strokeWidth).coerceAtLeast(0.dp).toPx()),
+                    cornerRadius = CornerRadius((radius - inset).coerceAtLeast(0f)),
                     style = Stroke(width = stroke),
+                )
+                val inner = 1.5.dp.toPx()
+                val innerInset = stroke + inner / 2
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.55f),
+                    topLeft = Offset(innerInset, innerInset),
+                    size = Size(size.width - innerInset * 2, size.height - innerInset * 2),
+                    cornerRadius = CornerRadius((radius - innerInset).coerceAtLeast(0f)),
+                    style = Stroke(width = inner),
                 )
             }
         }

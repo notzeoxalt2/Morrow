@@ -59,7 +59,7 @@ internal fun withBundledAvatarCatalog(standardCatalog: List<AvatarCatalogItem>):
     val netflix = NetflixAvatars.DEFAULT_CATALOG.map { avatar ->
         avatar.copy(category = "Netflix · ${avatar.category}")
     }
-    val bundled = netflix + CrunchyrollAvatars.DEFAULT_CATALOG
+    val bundled = netflix + CrunchyrollAvatars.DEFAULT_CATALOG + MorrowAvatarCollections.DEFAULT_CATALOG
     val bundledIds = bundled.mapTo(mutableSetOf()) { it.id }
     return (bundled + standardCatalog.filterNot { it.id in bundledIds }).distinctBy { it.id }
 }

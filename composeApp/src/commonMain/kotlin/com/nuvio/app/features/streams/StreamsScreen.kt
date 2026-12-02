@@ -54,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import com.nuvio.app.core.ui.tvFocusOutline
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -272,8 +274,14 @@ fun StreamsScreen(
         }
     }
 
+    androidx.compose.runtime.DisposableEffect(videoId) {
+        TvStreamFirstFocus.claimed = false
+        onDispose { }
+    }
     val providerState by PluginRepository.uiState.collectAsStateWithLifecycle()
-    val providerRevision = providerState.scrapers.map { Triple(it.id, it.version, it.enabled) }
+    // Not keyed on version: a background provider update must not restart a search in progress.
+    // New code is used from the next search on.
+    val providerRevision = providerState.scrapers.map { it.id to it.enabled }
     LaunchedEffect(type, videoId, seasonNumber, episodeNumber, manualSelection, providerRevision) {
         StreamsRepository.load(
             type = type,
@@ -915,8 +923,9 @@ internal fun ProviderFilterRow(
             onClick = { onFilterSelected(null) },
         )
         listOf("movies-series" to "Movies / Series", "anime" to "Anime").forEach { (category, label) ->
+            val count = addonGroups.filter { it.matchesSourceCategory(category) }.sumOf { it.streams.size }
             FilterChip(
-                label = label,
+                label = if (count > 0) "$label \u00B7 $count" else label,
                 isSelected = selectedFilter == "category:$category",
                 onClick = { onFilterSelected("category:$category") },
             )
@@ -1070,6 +1079,7 @@ internal fun StreamList(
     }
     val torrentNotSupportedText = stringResource(Res.string.streams_torrent_not_supported)
     val listState = rememberLazyListState()
+    val expandedProviderSections = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     LaunchedEffect(uiState.selectedFilter) { listState.scrollToItem(0) }
     val fetchingText = stringResource(Res.string.streams_fetching)
     val findingStreamsText = stringResource(Res.string.streams_finding_streams)
@@ -1121,8 +1131,14 @@ internal fun StreamList(
 
                 else -> {
                     streamSections.forEach { section ->
+                        // A single provider picked from the chips shows everything; otherwise best 6.
+                        val singleProvider = uiState.selectedFilter != null && !uiState.selectedFilter.startsWith("category:")
                         streamSection(
                             section = section,
+                            expanded = singleProvider || expandedProviderSections[section.sectionKey] == true,
+                            onToggleExpanded = {
+                                expandedProviderSections[section.sectionKey] = expandedProviderSections[section.sectionKey] != true
+                            },
                             showHeader = uiState.selectedFilter == null || uiState.selectedFilter?.startsWith("category:") == true,
                             debridEnabled = debridEnabled,
                             appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
@@ -1144,6 +1160,27 @@ internal fun StreamList(
                             contentType = STREAM_CONTENT_TYPE_FOOTER_LOADING,
                         ) {
                             FooterLoadingBlock(checkingMoreAddonsText = checkingMoreAddonsText)
+                        }
+                    }
+                    // Load more for the section on screen (Movies & TV or Anime); "All" shows both.
+                    val buttonSections = when (uiState.selectedFilter) {
+                        "category:anime" -> listOf("anime")
+                        "category:movies-series" -> listOf("movies", "anime")
+                        null -> listOf("movies", "anime")
+                        else -> emptyList()
+                    }
+                    buttonSections.forEach { section ->
+                        val remaining = StreamsRepository.deferredCount(section, uiState)
+                        if (remaining > 0) {
+                            item(key = "streams_load_more_$section") {
+                                LoadMoreProvidersButton(
+                                    label = if (section == "anime") "anime" else "movie & TV",
+                                    remaining = remaining,
+                                    loading = uiState.groups.any { uiState.providerSections[it.addonId] == section && it.isLoading },
+                                    notStarted = uiState.providerSections.none { (id, sec) -> sec == section && id !in uiState.deferredProviderIds },
+                                    onClick = { StreamsRepository.loadMoreProviders(section) },
+                                )
+                            }
                         }
                     }
                     item(
@@ -1210,6 +1247,8 @@ private fun buildStreamSectionRenderModels(
 
 private fun LazyListScope.streamSection(
     section: StreamSectionRenderModel,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
     showHeader: Boolean,
     debridEnabled: Boolean,
     appendInstantServiceToDefaultName: Boolean,
@@ -1244,7 +1283,13 @@ private fun LazyListScope.streamSection(
         }
     }
 
-    section.sources.forEach { source ->
+    // Providers with lots of links show their best few; the rest are one tap away.
+    val totalStreams = section.sources.sumOf { it.streams.size }
+    var budget = if (expanded) Int.MAX_VALUE else COLLAPSED_STREAMS_PER_PROVIDER
+    section.sources.forEach { fullSource ->
+        val source = fullSource.copy(streams = fullSource.streams.take(budget.coerceAtLeast(0)))
+        budget -= source.streams.size
+        if (source.streams.isEmpty() && fullSource.streams.isNotEmpty()) return@forEach
         if (section.showSourceHeaders) {
             item(
                 key = source.sourceKey,
@@ -1265,7 +1310,20 @@ private fun LazyListScope.streamSection(
                 stream.needsLocalDebridResolve &&
                     !AppFeaturePolicy.p2pEnabled &&
                     !(debridEnabled && stream.isAddonDebridCandidate)
+            // TV: start on the first stream instead of the back button.
+            val tvFirstFocus = if (com.nuvio.app.isTv && !TvStreamFirstFocus.claimed) {
+                TvStreamFirstFocus.claimed = true
+                androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }.also { requester ->
+                    LaunchedEffect(requester) {
+                        kotlinx.coroutines.delay(150)
+                        runCatching { requester.requestFocus() }
+                    }
+                }
+            } else null
             StreamCard(
+                modifier = if (tvFirstFocus != null) {
+                    Modifier.focusRequester(tvFirstFocus)
+                } else Modifier,
                 stream = stream,
                 enabled = isSelectable || isUnsupportedTorrentStream,
                 appendInstantServiceToDefaultName = appendInstantServiceToDefaultName,
@@ -1292,6 +1350,38 @@ private fun LazyListScope.streamSection(
             )
             Spacer(modifier = Modifier.height(10.dp))
         }
+    }
+    if (totalStreams > COLLAPSED_STREAMS_PER_PROVIDER) {
+        item(key = "stream_section_more_${section.sectionKey}") {
+            ShowMoreStreamsRow(
+                providerName = providerDisplayName(group.addonName),
+                hiddenCount = totalStreams - COLLAPSED_STREAMS_PER_PROVIDER,
+                expanded = expanded,
+                onClick = onToggleExpanded,
+            )
+        }
+    }
+}
+
+private const val COLLAPSED_STREAMS_PER_PROVIDER = 6
+
+@Composable
+private fun ShowMoreStreamsRow(providerName: String, hiddenCount: Int, expanded: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+            .tvFocusOutline(10.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = if (expanded) "Show less \u25B4" else "Show $hiddenCount more from $providerName \u25BE",
+            color = Color.White.copy(alpha = 0.85f),
+            style = MaterialTheme.typography.labelLarge,
+        )
     }
 }
 
@@ -1938,6 +2028,39 @@ private fun FooterLoadingBlock(
                 fontWeight = FontWeight.Medium,
             ),
             color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+/** One-shot: the first stream card on TV takes focus when the list opens. */
+private object TvStreamFirstFocus {
+    var claimed = false
+}
+
+/** "Load more providers (N left)": starts the next 12 providers; disabled while a batch runs. */
+@Composable
+private fun LoadMoreProvidersButton(label: String, remaining: Int, loading: Boolean, notStarted: Boolean = false, onClick: () -> Unit) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.12f))
+            .tvFocusOutline(12.dp)
+            .clickable(onClick = onClick)
+            .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = when {
+                notStarted -> "Load $label providers ($remaining)"
+                // Still tappable while slow providers finish: each tap starts the next 12.
+                loading -> "Load more $label providers ($remaining left) · loading…"
+                else -> "Load more $label providers ($remaining left)"
+            },
+            color = Color.White,
+            style = MaterialTheme.typography.titleSmall,
         )
     }
 }
