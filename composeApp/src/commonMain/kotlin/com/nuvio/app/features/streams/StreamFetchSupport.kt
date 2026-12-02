@@ -321,6 +321,9 @@ private val movieProviderRanking = listOf(
 private val movieProvidersLast = setOf(
     "allmovieland", "hdtoday", "desicinemas", "devideosrc", "lookmovie", "streamingunity",
     "cloudypk", "q62", "movieblast", "downloadhub",
+    // Foreign-language sources: only via "Load more", after English and Hindi ones.
+    "kkphim", "moflix", "filmpalast", "cinecalidad", "pelispedia", "cuevana3",
+    "liangzi", "baofeng", "ikun", "modu",
 )
 
 private val animeProviderRanking = listOf(
