@@ -686,16 +686,34 @@ object AnimeMetadataService {
      * Enriches a MetaDetails item using AniList GraphQL, AniZip mappings, and MAL data.
      * Supplements missing banner images, high-res posters, episode stills, and ratings.
      */
-    suspend fun resolveAniListId(meta: MetaDetails?, title: String, lookupId: String?): Int? =
-        meta?.anilistId?.takeIf { it > 0 }
+    suspend fun resolveAniListId(meta: MetaDetails?, title: String, lookupId: String?): Int? {
+        val searchTitle = meta?.name?.takeIf(String::isNotBlank) ?: title
+        val mapped = meta?.anilistId?.takeIf { it > 0 }
             ?: lookupId?.takeIf(String::isNotBlank)
                 ?.let { getMappingsForLookupId(it)?.mappings?.anilist_id }
             ?: meta?.id?.takeIf(String::isNotBlank)
                 ?.let { getMappingsForLookupId(it)?.mappings?.anilist_id }
-            ?: selectBaseAnimeMappingCandidate(
-                meta?.name?.takeIf(String::isNotBlank) ?: title,
-                searchAniList(meta?.name?.takeIf(String::isNotBlank) ?: title),
-            )?.id
+        if (mapped != null && !isImplausibleEntryForLongRunner(meta, mapped)) return mapped
+        // No mapping, or the mapping pointed at a short spin-off of a long-running show
+        // (One Piece -> "Koisuru ONE PIECE"): search and take the base TV entry instead.
+        return selectBaseAnimeMappingCandidate(searchTitle, searchAniList(searchTitle))?.id ?: mapped
+    }
+
+    /**
+     * A show with 100+ TMDB episodes can't be a 12-episode entry: that's a spin-off that merely
+     * shares the franchise name.
+     */
+    private suspend fun isImplausibleEntryForLongRunner(meta: MetaDetails?, aniListId: Int): Boolean {
+        val total = meta?.videos.orEmpty()
+            .filter { (it.season ?: 0) > 0 && (it.episode ?: 0) > 0 }
+            .distinctBy { it.season to it.episode }
+            .size
+        if (total < 100) return false
+        val entry = getAniListById(aniListId) ?: return false
+        val episodes = entry.episodes ?: return false
+        val tvLike = entry.format == null || entry.format.equals("TV", true) || entry.format.equals("TV_SHORT", true)
+        return !tvLike || episodes < total / 4
+    }
 
     suspend fun enrichMeta(meta: MetaDetails, lookupId: String): MetaDetails {
         val extractedAniListId = resolveAniListId(meta, meta.name, lookupId)
@@ -849,7 +867,9 @@ object AnimeMetadataService {
             malId = malId ?: meta.malId,
             animeTitleAliases = buildList {
                 add(meta.name)
-                val sources = listOfNotNull(aniListMedia) + animeCandidates
+                // Only the resolved entry's own names: franchise-wide candidates mixed other
+                // seasons' titles ("Season 2") into a season 1 request.
+                val sources = listOfNotNull(aniListMedia).ifEmpty { animeCandidates.take(1) }
                 sources.forEach { media ->
                     addAll(listOfNotNull(
                         media.title?.english,
