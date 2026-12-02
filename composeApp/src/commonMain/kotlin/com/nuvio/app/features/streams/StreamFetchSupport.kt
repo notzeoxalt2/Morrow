@@ -310,7 +310,8 @@ private val movieProviderRanking = listOf(
     "4khdhub", "moviebox", "vidbolt", "movy", "bingr", "movieshunt", "yupflix", "zxcstream",
     "hdhub4u-v2", "vidlink", "punkflix", "castle",
     // Next
-    "desiflix", "framextv", "vidsrcbuzz", "nxsha", "xpass", "vegamovies", "moviesdrive", "kisskh",
+    "desiflix", "vidup", "play4u", "framextv", "vidsrcbuzz", "nxsha", "xpass", "vegamovies",
+    "mallumv", "dudefilms", "moviesdrive", "kisskh",
     "dramachi", "cinemabz", "worldfree4u", "moviesmod-v2", "bollyflix", "purstream", "movix", "rivo",
     "vidnest", "fibwatch", "netmirror", "onlykdrama", "kissasian", "vidrift", "frembed", "moonflix",
     "hdhub4u",
