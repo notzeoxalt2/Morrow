@@ -218,11 +218,6 @@ fun NuvioScreenHeader(
                 horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s2),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FullscreenActionButton(
-                    buttonSize = 48.dp,
-                    iconSize = 24.dp,
-                    contentColor = tokens.colors.textPrimary,
-                )
                 actions()
             }
         }
@@ -308,7 +303,8 @@ fun NuvioBackButton(
             .size(buttonSize)
             .clip(shape)
             .background(effectiveContainerColor)
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .tvFocusOutline(cornerRadius = buttonSize / 2, strokeWidth = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
         Icon(

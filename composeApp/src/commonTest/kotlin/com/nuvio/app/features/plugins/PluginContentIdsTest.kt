@@ -1,87 +1,194 @@
 package com.nuvio.app.features.plugins
 
+import com.nuvio.app.features.details.MetaDetails
+import com.nuvio.app.features.details.MetaVideo
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class PluginContentIdsTest {
     @Test
-    fun `anime namespaces survive parent and provider lookup`() {
-        for ((playback, parent) in listOf(
-            "anilist:21:1:3" to "anilist:21",
-            "mal:34566:1:3" to "mal:34566",
-            "kitsu:12:3" to "kitsu:12",
-        )) {
-            assertEquals(parent, contentParentId(playback))
-            assertEquals(parent, pluginContentId(playback, 1, 3))
+    fun `season request uses the exact AniList entry rather than the base series`() {
+        val meta = MetaDetails(
+            id = "tmdb:65942", type = "series", name = "Re:Zero - Starting Life in Another World",
+            anilistId = 21355,
+            videos = listOf(
+                MetaVideo(id = "s4e3", title = "The Keeper of the Watchtower", season = 4, episode = 3,
+                    animeEntryId = 189046, animeEntryEpisode = 3, absoluteEpisodeNumber = 69),
+                MetaVideo(id = "s4e4", title = "A White Sky Asterism", season = 4, episode = 4,
+                    animeEntryId = 189046, animeEntryEpisode = 4, absoluteEpisodeNumber = 70),
+            ),
+        )
+        for (number in listOf(3, 4)) {
+            val entry = meta.animeEntryCoordinate(4, number)
+            assertEquals(189046, entry?.id)
+            assertEquals(number, entry?.episode)
+            assertEquals("anilist:189046", pluginLookupIdForScraper(meta, "tmdb:65942", true, true, entry?.id))
         }
+        assertNull(meta.animeEntryCoordinate(4, 5))
     }
 
     @Test
-    fun `foreign numeric ids are never mistaken for anilist ids`() {
-        val service = com.nuvio.app.features.anime.AnimeMetadataService
-        assertEquals(21, service.extractAniListId("anilist:21:1:3"))
-        assertEquals(null, service.extractAniListId("mal:21"))
-        assertEquals(null, service.extractAniListId("kitsu:12"))
-        assertEquals(null, service.extractAniListId("tt0388629"))
-        assertEquals(null, service.extractAniListId("tmdb:37854"))
-    }
-
-    @Test
-    fun `future episode with null translation does not invalidate anime mappings`() {
-        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-        val response = json.decodeFromString<com.nuvio.app.features.anime.AniZipResponse>(
-            """{"mappings":{"anilist_id":21,"themoviedb_id":"37854"},"episodes":{"1":{"title":{"en":"I'm Luffy!"}},"1181":{"title":{"en":null,"ja":null}}}}""",
+    fun `conflicting AniList mappings for one displayed episode are rejected`() {
+        val meta = MetaDetails(
+            id = "tmdb:65942", type = "series", name = "Re:Zero",
+            videos = listOf(
+                MetaVideo(id = "s4e3-a", title = "The Keeper of the Watchtower", season = 4, episode = 3,
+                    animeEntryId = 189046, animeEntryEpisode = 3),
+                MetaVideo(id = "s4e3-b", title = "The Keeper of the Watchtower", season = 4, episode = 3,
+                    animeEntryId = 119661, animeEntryEpisode = 17),
+            ),
         )
-        assertEquals("37854", response.mappings?.themoviedb_id)
-        assertEquals("I'm Luffy!", response.episodes?.get("1")?.displayTitle)
-        assertEquals(null, response.episodes?.get("1181")?.displayTitle)
+
+        assertNull(meta.animeEntryCoordinate(4, 3))
     }
 
     @Test
-    fun `series playback id strips season episode suffix`() {
+    fun `duplicate rows with the same AniList mapping remain usable`() {
+        val meta = MetaDetails(
+            id = "tmdb:65942", type = "series", name = "Re:Zero",
+            videos = listOf(
+                MetaVideo(id = "s4e3-a", title = "The Keeper of the Watchtower", season = 4, episode = 3,
+                    animeEntryId = 189046, animeEntryEpisode = 3),
+                MetaVideo(id = "s4e3-b", title = "The Keeper of the Watchtower", season = 4, episode = 3,
+                    animeEntryId = 189046, animeEntryEpisode = 3),
+            ),
+        )
+
+        assertEquals(AnimeEntryCoordinate(189046, 3, null), meta.animeEntryCoordinate(4, 3))
+    }
+
+    @Test
+    fun `anime streams prefer AniList identity over IMDb fallback`() {
+        val meta = MetaDetails(
+            id = "tmdb:1429",
+            type = "series",
+            name = "Attack on Titan",
+            anilistId = 16498,
+            malId = 16498,
+            imdbId = "tt2560140",
+        )
+
+        val animeId = animeProviderLookupId(meta, "tt2560140")
+        assertEquals("anilist:16498", animeId)
         assertEquals(
-            "tt2575988",
+            "anilist:16498",
             pluginContentId(
-                videoId = "tt2575988:5:8",
-                season = 5,
-                episode = 8,
+                videoId = "tmdb:1429:4:1",
+                season = 4,
+                episode = 1,
+                preferredLookupId = animeId,
             ),
         )
     }
 
     @Test
-    fun `tmdb prefixed series playback id strips prefix and suffix`() {
+    fun `anime streams use a direct AniList namespace before other fallbacks`() {
+        val meta = MetaDetails(
+            id = "anilist:20958:4:1",
+            type = "anime",
+            name = "Tokyo Revengers",
+        )
+
+        assertEquals("anilist:20958", animeProviderLookupId(meta, "tt13196080"))
+    }
+
+    @Test
+    fun `anime streams use MAL identity when AniList mapping is not available yet`() {
+        val meta = MetaDetails(
+            id = "tmdb:1429",
+            type = "series",
+            name = "Anime",
+            malId = 16498,
+            imdbId = "tt2560140",
+        )
+
+        assertEquals("mal:16498", animeProviderLookupId(meta, "tt2560140"))
+    }
+
+    @Test
+    fun `anime provider lookup preserves preferred AniList identity over episode TMDB ID`() {
         assertEquals(
-            "12345",
+            "anilist:20958",
             pluginContentId(
-                videoId = "tmdb:12345:2:6",
+                videoId = "tmdb:1429:2:12",
                 season = 2,
-                episode = 6,
+                episode = 12,
+                preferredLookupId = "anilist:20958",
             ),
         )
     }
 
     @Test
-    fun `movie id stays unchanged`() {
+    fun `anime-native providers use AniList ID while crossover providers keep IMDb ID`() {
+        val meta = MetaDetails(
+            id = "tmdb:1429",
+            type = "series",
+            name = "Attack on Titan",
+            anilistId = 16498,
+            imdbId = "tt2560140",
+        )
+
+        assertEquals("anilist:16498", pluginLookupIdForScraper(meta, "tt2560140", true, true))
+        assertEquals("tt2560140", pluginLookupIdForScraper(meta, "tt2560140", true, false))
+        assertEquals("tt2560140", pluginLookupIdForScraper(meta, "tt2560140", false, true))
+    }
+
+    @Test
+    fun `resolved AniList ID is used when metadata enrichment has not reached the active screen yet`() {
+        val meta = MetaDetails(
+            id = "tmdb:1429",
+            type = "series",
+            name = "Attack on Titan",
+            imdbId = "tt2560140",
+        )
+
         assertEquals(
-            "tt0133093",
-            pluginContentId(
-                videoId = "tt0133093",
-                season = null,
-                episode = null,
+            "anilist:16498",
+            pluginLookupIdForScraper(
+                meta = meta,
+                fallbackLookupId = "tt2560140",
+                isAnime = true,
+                isAnimeProvider = true,
+                resolvedAniListId = 16498,
             ),
         )
     }
 
     @Test
-    fun `slash prefixed tmdb id keeps base content id`() {
+    fun `preferred IMDb identity is used when present`() {
         assertEquals(
-            "999",
+            "tt2560140",
             pluginContentId(
-                videoId = "tmdb/999/1/2",
-                season = 1,
-                episode = 2,
+                videoId = "1429:2:12",
+                season = 2,
+                episode = 12,
+                preferredLookupId = "tt2560140:2:12",
             ),
         )
+    }
+
+    @Test
+    fun `episode-suffixed video ID still falls back to its content parent`() {
+        assertEquals("1429", pluginContentId("tmdb:1429:2:12", season = 2, episode = 12))
+        assertEquals("imdb:tt0760437", contentParentId("imdb/tt0760437/1/1"))
+        assertEquals("imdb:tt0760437", pluginContentId("imdb/tt0760437/1/1", season = 1, episode = 1))
+    }
+
+    @Test
+    fun `movie and TV provider requests prefer the selected title identity`() {
+        val selectedTitleId = pluginLookupIdForScraper(
+            meta = null,
+            fallbackLookupId = "imdb:tt0760437",
+            isAnime = false,
+            isAnimeProvider = false,
+        )
+
+        assertEquals(
+            "imdb:tt0760437",
+            pluginContentId("addon:opaque-episode-id", season = 1, episode = 1, preferredLookupId = selectedTitleId),
+        )
+        assertNull(pluginLookupIdForScraper(null, null, false, false))
+        assertNull(pluginLookupIdForScraper(null, "addon:opaque-title", false, false))
     }
 }

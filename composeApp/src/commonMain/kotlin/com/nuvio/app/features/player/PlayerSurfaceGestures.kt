@@ -2,14 +2,17 @@ package com.nuvio.app.features.player
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToLong
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 internal fun Modifier.playerSurfaceTapGestures(
     layoutSize: IntSize,
@@ -22,25 +25,61 @@ internal fun Modifier.playerSurfaceTapGestures(
     revealLockedOverlayState: State<() -> Unit>,
 ): Modifier =
     pointerInput(layoutSize, playbackGesturesEnabled) {
-        detectTapGestures(
-            onPress = {
-                tryAwaitRelease()
-                deactivateHoldToSpeedState.value()
-            },
-            onTap = { offset -> onSurfaceTap.value(offset) },
-            onDoubleTap = if (playbackGesturesEnabled) {
-                { offset -> onSurfaceDoubleTap.value(offset) }
-            } else null,
-            onLongPress = if (playbackGesturesEnabled) {
-                {
-                    if (playerControlsLockedState.value) {
-                        revealLockedOverlayState.value()
+        var previousTapAt: TimeMark? = null
+        var previousTapPosition = Offset.Zero
+        awaitEachGesture {
+            val down = awaitFirstDown(pass = PointerEventPass.Main)
+            val gestureStartedAt = TimeSource.Monotonic.markNow()
+            var moved = false
+            var longPressTriggered = false
+            var released = false
+            try {
+                while (!moved && !longPressTriggered && !released) {
+                    val elapsedMs = gestureStartedAt.elapsedNow().inWholeMilliseconds.coerceAtLeast(0L)
+                    val remainingLongPressMs = (viewConfiguration.longPressTimeoutMillis - elapsedMs)
+                        .coerceAtLeast(0L)
+                    val event = withTimeoutOrNull(remainingLongPressMs) {
+                        awaitPointerEvent(PointerEventPass.Main)
+                    }
+                    if (event == null) {
+                        longPressTriggered = true
+                        if (playbackGesturesEnabled) {
+                            if (playerControlsLockedState.value) {
+                                revealLockedOverlayState.value()
+                            } else {
+                                activateHoldToSpeedState.value()
+                            }
+                        }
+                        continue
+                    }
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    moved = (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                    released = !change.pressed
+                }
+
+                if (released && !moved && !longPressTriggered) {
+                    val up = currentEvent.changes.firstOrNull { it.id == down.id }
+                    val position = up?.position ?: down.position
+                    val elapsedSincePreviousTapMs = previousTapAt?.elapsedNow()?.inWholeMilliseconds
+                    val isDoubleTap = playbackGesturesEnabled &&
+                        elapsedSincePreviousTapMs != null &&
+                        elapsedSincePreviousTapMs <= viewConfiguration.doubleTapTimeoutMillis &&
+                        (position - previousTapPosition).getDistance() <= viewConfiguration.touchSlop * 2f
+                    if (isDoubleTap) {
+                        onSurfaceDoubleTap.value(position)
+                        previousTapAt = null
                     } else {
-                        activateHoldToSpeedState.value()
+                        // Dispatch a normal tap on pointer-up so the controls do not wait
+                        // for Compose's double-tap timeout. A second tap still seeks.
+                        onSurfaceTap.value(position)
+                        previousTapAt = TimeSource.Monotonic.markNow()
+                        previousTapPosition = position
                     }
                 }
-            } else null,
-        )
+            } finally {
+                deactivateHoldToSpeedState.value()
+            }
+        }
     }
 
 internal fun Modifier.playerSurfaceDragGestures(

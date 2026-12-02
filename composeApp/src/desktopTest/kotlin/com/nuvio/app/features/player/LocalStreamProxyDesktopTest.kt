@@ -9,6 +9,17 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class LocalStreamProxyDesktopTest {
+    @Test fun progressiveMediaUsesNativeHttpPathWhenProviderHeadersArePresent() {
+        val source = "https://cdn.example/video.mp4?token=signed-value"
+        val headers = mapOf(
+            "Referer" to "https://provider.example/",
+            "User-Agent" to "Morrow test player",
+        )
+        val wrapped = LocalStreamProxy.wrapUrl(source, headers)
+
+        assertEquals(source, LocalStreamProxy.withVideoQuality(wrapped, headers, VideoQuality.Max))
+    }
+
     @Test fun wrappedSegmentsHaveCorrectMimeLengthAndTransportBytes() {
         val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val png = byteArrayOf(0x89.toByte(),0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a) +
@@ -181,6 +192,60 @@ class LocalStreamProxyDesktopTest {
             assertEquals(4, range.inputStream.readBytes().size)
             assertTrue(range.getHeaderField("Content-Range").startsWith("bytes 0-3/"))
             range.disconnect()
+        } finally {
+            upstream.stop(0)
+        }
+    }
+
+    @Test
+    fun dashMpdRewritesRelativeSegmentsAndStripsHopByHopHeaders() {
+        val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        upstream.createContext("/") { exchange ->
+            val acceptEncoding = exchange.requestHeaders.getFirst("Accept-Encoding").orEmpty()
+            val validAuth = exchange.requestHeaders.getFirst("Referer") == "https://mpd.example/" &&
+                !acceptEncoding.contains("br", ignoreCase = true) &&
+                exchange.requestHeaders.getFirst("Host")?.contains("127.0.0.1") == true
+            val path = exchange.requestURI.path
+            if (!validAuth) {
+                exchange.sendResponseHeaders(403, -1)
+            } else if (path == "/live/manifest.mpd") {
+                val mpd = """
+                    <?xml version="1.0" encoding="utf-8"?>
+                    <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
+                      <Period>
+                        <AdaptationSet mimeType="video/mp4">
+                          <SegmentTemplate initialization="init-${'$'}RepresentationID${'$'}.mp4" media="chunk-${'$'}RepresentationID${'$'}-${'$'}Number${'$'}.m4s" startNumber="1" />
+                          <Representation id="1080p" bandwidth="5000000" />
+                        </AdaptationSet>
+                      </Period>
+                    </MPD>
+                """.trimIndent().toByteArray()
+                exchange.responseHeaders.add("Content-Type", "application/dash+xml")
+                exchange.sendResponseHeaders(200, mpd.size.toLong())
+                exchange.responseBody.use { it.write(mpd) }
+            } else {
+                val body = path.toByteArray()
+                exchange.responseHeaders.add("Content-Type", "video/iso.segment")
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+            exchange.close()
+        }
+        upstream.start()
+        try {
+            val url = LocalStreamProxy.wrapUrl(
+                "http://127.0.0.1:${upstream.address.port}/live/manifest.mpd",
+                mapOf(
+                    "Referer" to "https://mpd.example/",
+                    "Accept-Encoding" to "gzip, br",
+                    "Host" to "wrong.invalid",
+                ),
+            )
+            val mpd = URL(url).readText()
+            val baseUrl = Regex("""<BaseURL>([^<]+)</BaseURL>""").find(mpd)?.groupValues?.get(1)
+            assertTrue(!baseUrl.isNullOrBlank() && baseUrl.contains("/dash/"), "Expected /dash/ BaseURL in MPD:\n$mpd")
+            val segmentBody = URL("${baseUrl}chunk-1080p-1.m4s").readText()
+            assertEquals("/live/chunk-1080p-1.m4s", segmentBody)
         } finally {
             upstream.stop(0)
         }

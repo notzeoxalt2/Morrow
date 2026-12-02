@@ -12,6 +12,7 @@
       "supportedTypes": [
         "anime"
       ],
+      "animeEpisodeNumbering": "anilist-entry",
       "filename": "providers/hianime-site.js",
       "enabled": true,
       "hasSettings": false,
@@ -28,6 +29,7 @@
     {
       "id": "animepahe",
       "name": "AnimePahe",
+      "animeEpisodeNumbering": "unverified",
       "description": "Legacy Anidap route previously displayed under this site name. Consolidated under the genuine Anidap adapter; separate site integration pending.",
       "version": "1.8.0",
       "author": "Morrow Team",
@@ -55,8 +57,11 @@
       "version": "1.8.4-preview.1",
       "author": "Morrow Team",
       "supportedTypes": [
-        "anime"
+        "anime",
+        "movie",
+        "tv"
       ],
+      "animeEpisodeNumbering": "season-local",
       "filename": "providers/animesalt.js",
       "enabled": true,
       "hasSettings": false,
@@ -74,6 +79,7 @@
     {
       "id": "anidb",
       "name": "AniDB",
+      "animeEpisodeNumbering": "unverified",
       "description": "Legacy Anidap route previously displayed under this site name. Consolidated under the genuine Anidap adapter; separate site integration pending.",
       "version": "1.8.0",
       "author": "Morrow Team",
@@ -102,6 +108,7 @@
       "supportedTypes": [
         "anime"
       ],
+      "animeEpisodeNumbering": "anilist-entry",
       "filename": "providers/anikage.js",
       "enabled": true,
       "hasSettings": false,
@@ -142,6 +149,7 @@
     {
       "id": "aniwaves",
       "name": "Aniwaves",
+      "animeEpisodeNumbering": "unverified",
       "description": "Legacy Anidap route previously displayed under this site name. Consolidated under the genuine Anidap adapter; separate site integration pending.",
       "version": "1.8.0",
       "author": "Morrow Team",
@@ -165,6 +173,7 @@
     {
       "id": "anitaku",
       "name": "Anitaku",
+      "animeEpisodeNumbering": "unverified",
       "description": "Legacy Anidap route previously displayed under this site name. Consolidated under the genuine Anidap adapter; separate site integration pending.",
       "version": "1.8.0",
       "author": "Morrow Team",
@@ -193,6 +202,7 @@
       "supportedTypes": [
         "anime"
       ],
+      "animeEpisodeNumbering": "anilist-entry",
       "filename": "providers/miruro.js",
       "enabled": true,
       "hasSettings": false,
@@ -216,6 +226,7 @@
       "supportedTypes": [
         "anime"
       ],
+      "animeEpisodeNumbering": "anilist-entry",
       "filename": "providers/reanime.js",
       "enabled": true,
       "hasSettings": false,
@@ -239,6 +250,7 @@
       "supportedTypes": [
         "anime"
       ],
+      "animeEpisodeNumbering": "anilist-entry",
       "filename": "providers/animeheaven.js",
       "enabled": true,
       "hasSettings": false,
@@ -256,6 +268,7 @@
     {
       "id": "kurage",
       "name": "Kurage",
+      "animeEpisodeNumbering": "unverified",
       "description": "Legacy Anidap route previously displayed under this site name. Consolidated under the genuine Anidap adapter; separate site integration pending.",
       "version": "1.8.0",
       "author": "Morrow Team",
@@ -278,7 +291,8 @@
     {
       "id": "animedekho",
       "name": "AnimeDekho",
-      "description": "Current domain animedekho.tv confirmed by user. Genuine catalog/episode routes researched; watch API requires interactive unlock. Separate native integration is not verified.",
+      "animeEpisodeNumbering": "unverified",
+      "description": "Legacy Anidap resolver route previously displayed under this site name. Not a native AnimeDekho.tv adapter; separate site integration pending.",
       "version": "1.8.0",
       "author": "Morrow Team",
       "supportedTypes": [
@@ -301,6 +315,7 @@
     {
       "id": "anime-nexus",
       "name": "Anime Nexus",
+      "animeEpisodeNumbering": "unverified",
       "description": "Legacy Anidap route previously displayed under this site name. Consolidated under the genuine Anidap adapter; separate site integration pending.",
       "version": "1.8.0",
       "author": "Morrow Team",
@@ -324,6 +339,7 @@
     {
       "id": "lunarx",
       "name": "LunarX",
+      "animeEpisodeNumbering": "unverified",
       "description": "Legacy Anidap route previously displayed under this site name. Consolidated under the genuine Anidap adapter; separate site integration pending.",
       "version": "1.8.0",
       "author": "Morrow Team",
@@ -351,8 +367,11 @@
       "version": "1.8.3",
       "author": "Morrow Team",
       "supportedTypes": [
-        "anime"
+        "anime",
+        "movie",
+        "tv"
       ],
+      "animeEpisodeNumbering": "season-local",
       "filename": "providers/saltanime.js",
       "enabled": true,
       "hasSettings": false,
@@ -375,6 +394,7 @@
       "supportedTypes": [
         "anime"
       ],
+      "animeEpisodeNumbering": "anilist-entry",
       "filename": "providers/kickassanime.js",
       "enabled": true,
       "hasSettings": false,
@@ -394,6 +414,7 @@
       "supportedTypes": [
         "anime"
       ],
+      "animeEpisodeNumbering": "anilist-entry",
       "filename": "providers/anidap.js",
       "enabled": true,
       "hasSettings": false,
@@ -417,7 +438,8 @@
         "anime"
       ],
       "filename": "providers/anistream.js",
-      "enabled": true,
+      "animeEpisodeNumbering": "anilist-entry",
+      "enabled": false,
       "hasSettings": false,
       "formats": [
         "m3u8",
@@ -428,7 +450,7 @@
         "en"
       ],
       "version": "1.8.1",
-      "description": "Anistream actual catalog and stream API; exact requested anime and episode checks.",
+      "description": "Disabled until its adapter uses Anistream's own catalog instead of the shared Anidap catalog.",
       "logo": "https://static.everythingmoe.com/icons/anistream.png"
     },
     {
@@ -439,7 +461,8 @@
         "anime"
       ],
       "filename": "providers/animex.js",
-      "enabled": true,
+      "animeEpisodeNumbering": "anilist-entry",
+      "enabled": false,
       "hasSettings": false,
       "formats": [
         "m3u8",
@@ -450,7 +473,7 @@
         "en"
       ],
       "version": "1.8.1",
-      "description": "AnimeX actual catalog and stream API; exact requested anime and episode checks.",
+      "description": "Disabled until its adapter uses AnimeX's own catalog instead of the shared Anidap catalog.",
       "logo": "https://static.everythingmoe.com/icons/animexone.png"
     },
     {
@@ -460,6 +483,7 @@
       "supportedTypes": [
         "anime"
       ],
+      "animeEpisodeNumbering": "anilist-entry",
       "filename": "providers/justanime.js",
       "enabled": true,
       "hasSettings": false,
@@ -486,6 +510,7 @@
       "supportedTypes": [
         "anime"
       ],
+      "animeEpisodeNumbering": "season-local",
       "filename": "providers/animeworld.js",
       "hasSettings": false,
       "formats": [
@@ -509,6 +534,7 @@
         "anime"
       ],
       "filename": "providers/aniflix.js",
+      "animeEpisodeNumbering": "anilist-entry",
       "hasSettings": false,
       "formats": [
         "m3u8"
@@ -530,6 +556,7 @@
       "supportedTypes": [
         "anime"
       ],
+      "animeEpisodeNumbering": "anilist-entry",
       "filename": "providers/animegg.js",
       "hasSettings": false,
       "formats": [
@@ -543,12 +570,13 @@
     {
       "id": "anikoto-site",
       "name": "Anikoto",
-      "description": "Genuine Anikoto catalog and exact episode/server routes. All six returned Naruto E1 servers (three SUB, three DUB) decoded through Morrow. New identity avoids the retired alias filter; other titles are not certified.",
+      "description": "Genuine Anikoto catalog and exact episode/server routes. Uses the selected AniList installment's local episode number, including separately listed seasons such as Re:Zero Season 4. Naruto E1 servers decoded through Morrow; other titles are not certified.",
       "version": "1.8.4-preview.1",
       "author": "Morrow Team",
       "supportedTypes": [
         "anime"
       ],
+      "animeEpisodeNumbering": "anilist-entry",
       "filename": "providers/anikototv.js",
       "enabled": true,
       "hasSettings": false,
@@ -574,6 +602,7 @@
       "supportedTypes": [
         "anime"
       ],
+      "animeEpisodeNumbering": "anilist-entry",
       "filename": "providers/meguanimes.js",
       "hasSettings": false,
       "formats": [

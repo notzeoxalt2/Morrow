@@ -21,7 +21,10 @@ object StreamAutoPlaySelector {
             group.addonId.startsWith("debrid:") ||
                 group.streams.any { stream -> stream.isAddonDebridCandidate && stream.isDirectDebridStream }
         }
-        if (installedOrder.isEmpty()) return directDebridEntries + remainingEntries
+        if (installedOrder.isEmpty()) {
+            return (directDebridEntries + remainingEntries)
+                .sortedByDescending { it.isHindiGroup() && (it.streams.isNotEmpty() || it.isLoading) }
+        }
 
         val (addonEntries, pluginEntries) = remainingEntries.partition { group ->
             group.addonName in addonRankByName
@@ -34,7 +37,9 @@ object StreamAutoPlaySelector {
             compareByDescending<AddonStreamGroup> { it.streams.isNotEmpty() }
                 .thenBy { pluginEntries.indexOf(it) }
         )
-        return directDebridEntries + orderedAddons + orderedPlugins
+        // Hindi-dub providers first (stable, so the order within each part is kept).
+        return (directDebridEntries + orderedAddons + orderedPlugins)
+            .sortedByDescending { it.isHindiGroup() && (it.streams.isNotEmpty() || it.isLoading) }
     }
 
     fun selectAutoPlayStream(

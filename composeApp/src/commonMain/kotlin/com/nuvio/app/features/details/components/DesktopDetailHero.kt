@@ -42,6 +42,7 @@ import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
@@ -61,11 +62,9 @@ import com.nuvio.app.core.ui.NuvioDesktopImageScaling
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.DesktopBackdropVerticalBias
 import com.nuvio.app.core.ui.StandardDesktopViewportAspectRatio
-import com.nuvio.app.core.ui.FullscreenActionButton
 import com.nuvio.app.core.ui.desktopPageHorizontalPaddingForWidth
 import com.nuvio.app.core.ui.fullscreenActionHorizontalInsetForWidth
 import com.nuvio.app.core.ui.expandingWideArtworkWidthDp
-import com.nuvio.app.core.ui.isFullscreenActionSupported
 import com.nuvio.app.core.ui.WideDesktopViewportAspectRatio
 import com.nuvio.app.features.details.MetaDetails
 import com.nuvio.app.features.details.formatRuntimeForDisplay
@@ -194,6 +193,9 @@ fun DesktopDetailBackdrop(
 @Composable
 fun DesktopDetailHero(
     meta: MetaDetails,
+    viewportHeight: Dp,
+    isTvLayout: Boolean = false,
+    playFocusRequester: FocusRequester? = null,
     playButtonLabel: String,
     isSaved: Boolean,
     isWatched: Boolean,
@@ -221,7 +223,13 @@ fun DesktopDetailHero(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .height(660.dp)
+            .height(
+                if (isTvLayout) {
+                    (viewportHeight.value * 0.9f).coerceIn(460f, 1000f).dp
+                } else {
+                    desktopDetailHeroHeight(viewportHeight)
+                },
+            )
             .onSizeChanged { onHeightChanged(it.height) },
     ) {
         val actionHorizontalInset = fullscreenActionHorizontalInsetForWidth(maxWidth.value)
@@ -234,7 +242,7 @@ fun DesktopDetailHero(
                 .padding(
                     start = pageHorizontalPadding,
                     end = space.s32,
-                    bottom = space.s40,
+                    bottom = if (isTvLayout) space.s24 else space.s40,
                 ),
         ) {
             if (logoUrl != null && !logoLoadError) {
@@ -242,8 +250,8 @@ fun DesktopDetailHero(
                     model = logoUrl,
                     contentDescription = stringResource(Res.string.detail_logo_content_description, meta.name),
                     modifier = Modifier
-                        .widthIn(max = 560.dp)
-                        .height(120.dp),
+                        .widthIn(max = if (isTvLayout) 480.dp else 560.dp)
+                        .height(if (isTvLayout) 88.dp else 120.dp),
                     alignment = Alignment.CenterStart,
                     contentScale = ContentScale.Fit,
                     onError = { logoLoadError = true },
@@ -262,17 +270,17 @@ fun DesktopDetailHero(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(modifier = Modifier.height(space.s20))
+            Spacer(modifier = Modifier.height(if (isTvLayout) space.s12 else space.s20))
             DesktopHeroMetaRow(meta = meta)
             if (meta.externalRatings.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(space.s12))
+                Spacer(modifier = Modifier.height(if (isTvLayout) space.s8 else space.s12))
                 DetailRatingsRow(
                     ratings = meta.externalRatings,
                     modifier = Modifier.widthIn(max = 520.dp),
                 )
             }
             if (meta.genres.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(space.s12))
+                Spacer(modifier = Modifier.height(if (isTvLayout) space.s8 else space.s12))
                 Text(
                     text = meta.genres.take(4).joinToString(" \u2022 "),
                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -286,7 +294,7 @@ fun DesktopDetailHero(
                 )
             }
             meta.description?.takeIf { it.isNotBlank() }?.let { synopsis ->
-                Spacer(modifier = Modifier.height(space.s16))
+                Spacer(modifier = Modifier.height(if (isTvLayout) space.s10 else space.s16))
                 Text(
                     text = synopsis,
                     style = MaterialTheme.typography.bodyLarge.copy(
@@ -295,14 +303,15 @@ fun DesktopDetailHero(
                         letterSpacing = NuvioTokens.LetterSpacing.none,
                     ),
                     color = colorScheme.onSurface,
-                    maxLines = 4,
+                    maxLines = if (isTvLayout) 2 else 4,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(modifier = Modifier.height(space.s28))
+            Spacer(modifier = Modifier.height(if (isTvLayout) space.s16 else space.s28))
             DetailActionButtons(
                 modifier = Modifier.widthIn(max = 520.dp),
                 playLabel = playButtonLabel,
+                playFocusRequester = playFocusRequester,
                 secondaryActions = listOf(
                     DetailSecondaryAction(
                         label = if (isWatched) {
@@ -348,7 +357,7 @@ fun DesktopDetailHero(
                     .align(Alignment.TopEnd)
                     .padding(
                         top = space.s32,
-                        end = actionHorizontalInset + if (isFullscreenActionSupported) 60.dp else 0.dp,
+                        end = actionHorizontalInset,
                     )
                     .size(48.dp)
                     .graphicsLayer { alpha = trailerAlpha },
@@ -373,19 +382,11 @@ fun DesktopDetailHero(
             }
         }
 
-        if (isFullscreenActionSupported) {
-            FullscreenActionButton(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = space.s32, end = actionHorizontalInset),
-                buttonSize = 48.dp,
-                iconSize = 24.dp,
-                containerColor = colorScheme.surfaceVariant.copy(alpha = 0.82f),
-                contentColor = colorScheme.onSurface,
-            )
-        }
     }
 }
+
+internal fun desktopDetailHeroHeight(viewportHeight: Dp): Dp =
+    (viewportHeight.value * 0.5f).coerceIn(420f, 660f).dp
 
 @Composable
 private fun DesktopHeroMetaRow(meta: MetaDetails) {

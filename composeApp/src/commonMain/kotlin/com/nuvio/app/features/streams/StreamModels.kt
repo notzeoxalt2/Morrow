@@ -30,14 +30,26 @@ data class StreamItem(
     val debridCacheStatus: StreamDebridCacheStatus? = null,
     val externalSubtitles: List<StreamSubtitle> = emptyList(),
     val badges: List<StreamBadge> = emptyList(),
-    /** Other provider sections that returned the exact same direct media URL. */
+    /** Other sections with the same media path and non-auth query parameters. */
     val sameLinkAlsoOn: List<String> = emptyList(),
+    /** Other sections offering the same torrent hash; selected file may differ. */
+    val sameTorrentAlsoOn: List<String> = emptyList(),
+    /** Language declared by the source provider; this is not proof of a decoded audio track. */
+    val declaredAudioLanguage: String? = null,
 ) {
     val streamLabel: String
         get() = name?.takeIf { it.isNotBlank() } ?: "Stream"
 
     val streamSubtitle: String?
         get() = description
+
+    /** Preserve a plugin's actual provider when its repository is displayed as one group. */
+    val playbackProviderName: String
+        get() = if (addonId.startsWith("plugin:") || addonId.startsWith("plugin-repo:")) {
+            sourceName?.trim()?.takeIf { it.isNotEmpty() } ?: addonName
+        } else {
+            addonName
+        }
 
     val directPlaybackUrl: String?
         get() = url?.trim()?.takeIf { it.isNotEmpty() }
@@ -317,3 +329,12 @@ data class StreamsUiState(
     val hasAnyStreams: Boolean
         get() = groups.any { it.streams.isNotEmpty() }
 }
+
+/** True for Hindi-dub providers, or groups whose streams are labelled Hindi. */
+internal fun AddonStreamGroup.isHindiGroup(): Boolean =
+    com.nuvio.app.features.player.prefersHindiAudio(addonName, addonId) ||
+        (streams.isNotEmpty() && streams.count { stream ->
+            listOfNotNull(stream.name, stream.title).any { HINDI_STREAM_WORD.containsMatchIn(it) }
+        } * 2 >= streams.size)
+
+private val HINDI_STREAM_WORD = Regex("\\bhindi\\b",RegexOption.IGNORE_CASE)

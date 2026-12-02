@@ -25,7 +25,9 @@ function saltHostIdentity(html,target) {
 }
 async function saltMetadata(id,type,episode) {
   const context=globalThis.MORROW_MEDIA_CONTEXT||{},titles=[];
-  if(context.animeTitle)titles.push(context.animeTitle);
+  const aliases=typeof globalThis.morrowAnimeTitleAliases==='function'
+    ? globalThis.morrowAnimeTitleAliases(context) : [context.animeTitle].filter(Boolean);
+  titles.push(...aliases);
   const raw=String(id).replace(/^tmdb:/,'');
   if(!/^\d+$/.test(raw)&&!/^tt\d+$/.test(raw)) {if(!/^(?:anilist|mal|kitsu|tmdb):/i.test(raw))titles.push(raw);}
   else {
@@ -33,13 +35,18 @@ async function saltMetadata(id,type,episode) {
     if(key){const endpoint=/^tt/.test(raw)?'find/'+raw:'/'+(type==='movie'?'movie':'tv')+'/'+raw;try{const r=await saltFetch('https://api.themoviedb.org/3/'+endpoint.replace(/^\//,'')+'?api_key='+encodeURIComponent(key)+(/^tt/.test(raw)?'&external_source=imdb_id':''));if(r.ok){let j=await r.json();if(/^tt/.test(raw)){const list=type==='movie'?j.movie_results:j.tv_results;if(!list||list.length!==1)return null;j=list[0];}for(const t of [j.name,j.title,j.original_name,j.original_title])if(t&&!titles.includes(t))titles.push(t);}}catch(_) {}}
   }
   if(!titles.length)return null;
-  const absolute=Number(context.animeEpisode);
-  return {titles,tv:type!=='movie',absolute:Number.isInteger(absolute)&&absolute>0?absolute:null,relativeEpisode:Math.max(1,parseInt(episode,10)||1)};
+  const absolute=String(context.animeEpisodeNumbering||'season-local').toLowerCase()==='absolute'
+    ? Number(context.animeEpisodeAbsolute) : NaN;
+  const mappedAbsolute=Number(context.animeEpisodeAbsolute);
+  const relative=Number(context.animeSeasonEpisode||episode);
+  return {titles,tv:type!=='movie',absolute:Number.isInteger(absolute)&&absolute>0?absolute:null,
+    mappedAbsolute:Number.isInteger(mappedAbsolute)&&mappedAbsolute>0?mappedAbsolute:null,
+    relativeEpisode:Number.isInteger(relative)&&relative>0?relative:1};
 }
 function saltPageLinks(html,base,category) { const out=[];for(const m of html.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)){const u=saltUrl(m[1],base);if(!u)continue;const path=new URL(u).pathname;if(!new RegExp('^/(?:'+category+')/[^/]+/?$').test(path))continue;const slug=path.split('/')[2];if(!out.some(v=>v.url===u))out.push({url:u,slug,label:saltText(m[2])});}return out; }
 async function saltCatalog(target) {
   const hits=[];
-  for(const title of target.titles.filter(t=>saltNorm(t)).slice(0,3)){const search=SALT_CONFIG.base+(SALT_CONFIG.search==='php'?'/search.php?search=':'/?s=')+encodeURIComponent(title);try{const r=await saltFetch(search,{headers:saltHeaders(SALT_CONFIG.base+'/')});if(!r.ok)continue;const html=await r.text();for(const link of saltPageLinks(html,r.url||search,target.tv?'series|anime':'movie|movies')){if(target.titles.some(t=>saltNorm(t)&&(saltNorm(t)===saltNorm(link.slug)||saltNorm(t)===saltNorm(link.label)))&&!hits.some(v=>v.url.replace(/\/$/,'')===link.url.replace(/\/$/,'')))hits.push(link);}}catch(_) {}}
+  for(const title of target.titles.filter(t=>saltNorm(t)).slice(0,6)){const search=SALT_CONFIG.base+(SALT_CONFIG.search==='php'?'/search.php?search=':'/?s=')+encodeURIComponent(title);try{const r=await saltFetch(search,{headers:saltHeaders(SALT_CONFIG.base+'/')});if(!r.ok)continue;const html=await r.text();for(const link of saltPageLinks(html,r.url||search,target.tv?'series|anime':'movie|movies')){if(target.titles.some(t=>saltNorm(t)&&(saltNorm(t)===saltNorm(link.slug)||saltNorm(t)===saltNorm(link.label)))&&!hits.some(v=>v.url.replace(/\/$/,'')===link.url.replace(/\/$/,'')))hits.push(link);}}catch(_) {}}
   if(hits.length!==1)return null;
   const r=await saltFetch(hits[0].url,{headers:saltHeaders(SALT_CONFIG.base+'/')});if(!r.ok)return null;const html=await r.text();const title=html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i);
   if(title&&!target.titles.some(t=>saltNorm(t)&&saltNorm(t)===saltNorm(title[1])))return null;
@@ -49,11 +56,18 @@ function saltEpisode(catalog,target,season) {
   if(!target.tv)return {url:catalog.url,sourceSeason:0,sourceEpisode:0};
   const links=saltPageLinks(catalog.html,catalog.url,'episode').map(v=>{const m=v.slug.match(/^(.*)-(\d+)x(\d+)$/);return m&&saltNorm(m[1])===saltNorm(catalog.slug)?{url:v.url,sourceSeason:Number(m[2]),sourceEpisode:Number(m[3])}:null;}).filter(Boolean);
   const unique=[];for(const l of links)if(!unique.some(v=>v.sourceSeason===l.sourceSeason&&v.sourceEpisode===l.sourceEpisode))unique.push(l);
-  if(target.absolute){const matches=unique.filter(v=>v.sourceEpisode===target.absolute);return matches.length===1?matches[0]:null;}
-  // Site numbering can be absolute inside a TMDB-like season (One Piece S2 starts at 62).
   const matches=unique.filter(v=>v.sourceSeason===season).sort((a,b)=>a.sourceEpisode-b.sourceEpisode);
-  // A missing upload must not move the request to the next available episode.
-  return matches.find(v=>v.sourceEpisode===target.relativeEpisode)||null;
+  if(!matches.length)return null;
+  // These route suffixes carry explicit coordinates. Season-local catalogs can
+  // be selected directly; franchise-numbered catalogs need the AniList absolute
+  // crosswalk. Never infer a requested episode from its position in a sparse list.
+  if(matches[0].sourceEpisode===1)
+    return matches.find(v=>v.sourceEpisode===target.relativeEpisode)||null;
+  const absolute=target.mappedAbsolute||target.absolute;
+  if(!Number.isInteger(absolute)||absolute<=0)return null;
+  const mapped=matches.filter(v=>v.sourceEpisode===absolute);
+  if(mapped.length===1)return mapped[0];
+  return null;
 }
 async function saltFindEpisode(catalog,target,season) {
   const current=saltEpisode(catalog,target,season);if(current||!target.tv)return current;
@@ -130,7 +144,7 @@ async function saltResolve(embed,target,page,depth,seen) {
   }catch(_) {return [];}
 }
 async function getStreams(id,mediaType='tv',season=1,episode=1) {
-  try {const target=await saltMetadata(id,mediaType,episode);if(!target)return [];const catalog=await saltCatalog(target);if(!catalog)return [];const ep=await saltFindEpisode(catalog,target,Math.max(1,parseInt(season,10)||1));if(!ep)return [];Object.assign(target,ep);const r=await saltFetch(ep.url,{headers:saltHeaders(catalog.url)});if(!r.ok)return [];const actual=r.url||ep.url;if(new URL(actual).pathname.replace(/\/$/,'')!==new URL(ep.url).pathname.replace(/\/$/,''))return [];const html=await r.text();if(target.tv&&!saltPageLinks(html,actual,'series|anime').some(v=>saltNorm(v.slug)===saltNorm(catalog.slug)))return [];const embeds=saltEmbeds(html,actual),settled=await Promise.all(embeds.map(v=>saltResolve(v,target,actual,0,{}).catch(()=>[]))),out=[];for(const src of settled.flat()){if(out.some(v=>v.url===src.url&&v.language===src.language))continue;const audio=src.language==='ja'?'SUB':src.language==='en'?'DUB':src.language==='und'?(/multi-audio/i.test(src.label)?'Multi-Audio':'Audio unspecified'):src.language.toUpperCase();out.push({name:SALT_CONFIG.name+' | '+src.label+' ['+audio+']',title:target.titles[0]+(target.tv?' · S'+ep.sourceSeason+' E'+ep.sourceEpisode:''),url:src.url,type:src.type,quality:src.quality,language:src.language,provider:SALT_CONFIG.name,headers:src.headers,subtitles:src.subtitles});}return out;
+  try {const target=await saltMetadata(id,mediaType,episode);if(!target)return [];const requestedSeason=Math.max(1,parseInt(season,10)||1);const requestedEpisode=target.relativeEpisode;const catalog=await saltCatalog(target);if(!catalog)return [];const ep=await saltFindEpisode(catalog,target,requestedSeason);if(!ep)return [];Object.assign(target,ep);const r=await saltFetch(ep.url,{headers:saltHeaders(catalog.url)});if(!r.ok)return [];const actual=r.url||ep.url;if(new URL(actual).pathname.replace(/\/$/,'')!==new URL(ep.url).pathname.replace(/\/$/,''))return [];const html=await r.text();if(target.tv&&!saltPageLinks(html,actual,'series|anime').some(v=>saltNorm(v.slug)===saltNorm(catalog.slug)))return [];const embeds=saltEmbeds(html,actual),settled=await Promise.all(embeds.map(v=>saltResolve(v,target,actual,0,{}).catch(()=>[]))),out=[];for(const src of settled.flat()){if(out.some(v=>v.url===src.url&&v.language===src.language))continue;const audio=src.language==='ja'?'SUB':src.language==='en'?'DUB':src.language==='und'?(/multi-audio/i.test(src.label)?'Multi-Audio':'Audio unspecified'):src.language.toUpperCase();out.push({name:SALT_CONFIG.name+' | '+src.label+' ['+audio+']',title:target.titles[0]+(target.tv?' · S'+requestedSeason+' E'+requestedEpisode:''),url:src.url,type:src.type,quality:src.quality,language:src.language,provider:SALT_CONFIG.name,headers:src.headers,subtitles:src.subtitles});}return out;
   }catch(error){console.error('['+SALT_CONFIG.name+'] '+(error&&error.message||error));return [];}
 }
 module.exports={getStreams};globalThis.getStreams=getStreams;

@@ -269,8 +269,8 @@ fun PluginsSettingsPageContent(
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         coroutineScope.launch {
-                            PluginRepository.addRepository("https://raw.githubusercontent.com/notzeoxalt2/morrowx1movies/main/manifest.json")
-                            PluginRepository.addRepository("https://raw.githubusercontent.com/notzeoxalt2/morrowx1anime/main/manifest.json")
+                            PluginRepository.addRepository("https://raw.githubusercontent.com/notzeoxalt2/morrowx1movies/refs/heads/main/manifest.json")
+                            PluginRepository.addRepository("https://raw.githubusercontent.com/notzeoxalt2/morrowx1anime/refs/heads/main/manifest.json")
                         }
                     },
                 )

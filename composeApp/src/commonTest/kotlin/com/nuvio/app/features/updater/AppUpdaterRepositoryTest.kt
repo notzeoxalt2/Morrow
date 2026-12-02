@@ -6,9 +6,19 @@ import kotlin.test.assertNull
 
 class AppUpdaterRepositoryTest {
     @Test
-    fun channelsUseTheSameReleaseEndpointsAsTv() {
-        assertEquals("releases/latest", AppUpdaterRepository.releasePath(UpdateChannel.STABLE))
-        assertEquals("releases?per_page=100", AppUpdaterRepository.releasePath(UpdateChannel.BETA))
+    fun channelsUseTheConfiguredReleaseEndpoints() {
+        val stableEndpoint = if (AppUpdaterPlatform.releaseSource.includePrereleases) {
+            "releases?per_page=20"
+        } else {
+            "releases/latest"
+        }
+        assertEquals(stableEndpoint, AppUpdaterRepository.releasePath(UpdateChannel.STABLE))
+        val betaEndpoint = if (AppUpdaterPlatform.releaseSource.includePrereleases) {
+            "releases?per_page=20"
+        } else {
+            "releases?per_page=100"
+        }
+        assertEquals(betaEndpoint, AppUpdaterRepository.releasePath(UpdateChannel.BETA))
         assertEquals("releases?per_page=20", AppUpdaterRepository.releasePath(UpdateChannel.ALL_RELEASES))
     }
 
@@ -24,12 +34,17 @@ class AppUpdaterRepositoryTest {
     }
 
     @Test
-    fun stableRejectsLegacyBetaNamesEvenIfGithubMarksThemStable() {
+    fun stableSelectionFollowsTheConfiguredPrereleasePolicy() {
         val response = """{
             "tag_name": "1.1.0", "name": "Beta 1.1.0 Hotfix",
             "assets": [{"name": "app.apk", "browser_download_url": "https://example.com/app.apk"}]
         }"""
-        assertNull(select(response, UpdateChannel.STABLE))
+        val selected = select(response, UpdateChannel.STABLE)
+        if (AppUpdaterPlatform.releaseSource.includePrereleases) {
+            assertEquals("1.1.0", selected?.tag)
+        } else {
+            assertNull(selected)
+        }
     }
 
     @Test

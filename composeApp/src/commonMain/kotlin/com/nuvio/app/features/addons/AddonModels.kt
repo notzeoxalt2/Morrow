@@ -17,6 +17,8 @@ data class AddonManifest(
     val catalogs: List<AddonCatalog> = emptyList(),
     val behaviorHints: AddonBehaviorHints = AddonBehaviorHints(),
     val transportUrl: String,
+    /** Optional Morrow extension for addons that use a flat anime episode catalog. */
+    val animeEpisodeNumbering: String? = null,
 )
 
 data class AddonResource(

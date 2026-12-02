@@ -40,6 +40,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import com.nuvio.app.core.ui.tvFocusOutline
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,6 +109,8 @@ internal fun StreamCard(
                     Modifier
                 },
             )
+            // TV: show which stream the remote is on (white outline, like posters).
+            .tvFocusOutline(12.dp, strokeWidth = 3.dp)
             .combinedClickable(
                 enabled = enabled,
                 onClick = onClick,
@@ -148,7 +151,21 @@ internal fun StreamCard(
             if (stream.sameLinkAlsoOn.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Same stream link also returned by: ${stream.sameLinkAlsoOn.joinToString()}",
+                    text = "Same media path also returned by: ${stream.sameLinkAlsoOn.joinToString()} · playback may differ",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (stream.sameTorrentAlsoOn.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Same torrent also offered by: ${stream.sameTorrentAlsoOn.joinToString()} · file selection may differ",
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
@@ -263,7 +280,7 @@ private fun StreamNameWithInstantService(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = stream.streamLabel,
+            text = stream.displayStreamLabel(),
             modifier = Modifier.weight(1f, fill = false),
             style = nameStyle,
             color = MaterialTheme.colorScheme.onSurface,

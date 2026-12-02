@@ -80,11 +80,14 @@ function kotoServers(html){const result=[];for(const part of html.split(/<div\b[
 async function getStreams(id,type='tv',season=1,episode=1){
  try{
   const ctx=globalThis.MORROW_MEDIA_CONTEXT||{};if(type!=='movie'&&Number(season)>1&&!ctx.animeEpisode)return [];
-  let aliases=[ctx.animeTitle].filter(Boolean);
+  let aliases=typeof globalThis.morrowAnimeTitleAliases==='function'
+   ? globalThis.morrowAnimeTitleAliases(ctx)
+   : [ctx.animeTitle,...(Array.isArray(ctx.animeTitleAliases)?ctx.animeTitleAliases:[])].filter(Boolean);
   if(!aliases.length&&globalThis.TMDB_API_KEY&&/^\d+$/.test(String(id).replace(/^tmdb:/,''))){const d=await hiJson('https://api.themoviedb.org/3/'+(type==='movie'?'movie':'tv')+'/'+String(id).replace(/^tmdb:/,'')+'?api_key='+encodeURIComponent(globalThis.TMDB_API_KEY));aliases=[d.name,d.title,d.original_name,d.original_title].filter(Boolean);}
   if(!aliases.length&&!/^(?:tt\d+|[a-z]+:\d+|\d+)$/.test(String(id)))aliases=[String(id)];
   const ep=Number(ctx.animeEpisode||(type==='movie'?1:episode));if(!aliases.length||!Number.isInteger(ep)||ep<1)return [];
-  const hits=[];for(const title of [...new Set(aliases)].slice(0,3))for(const hit of kotoCards(await hiText(HI_ROOT+'/filter?keyword='+encodeURIComponent(title)),aliases,type==='movie'))if(!hits.some(h=>h.id===hit.id))hits.push(hit);
+  const searchTitles=[...new Set(aliases.map(t=>String(t||'').trim()).filter(Boolean))].slice(0,6);
+  const hits=[];for(const title of searchTitles)for(const hit of kotoCards(await hiText(HI_ROOT+'/filter?keyword='+encodeURIComponent(title)),aliases,type==='movie'))if(!hits.some(h=>h.id===hit.id))hits.push(hit);
   if(hits.length!==1)return [];const show=hits[0];
   const listing=await kotoJson('/ajax/episode/list/'+show.id+'?style=list',show.url);if(typeof listing!=='string')return [];
   const episodes=(listing.match(/<a\b[^>]*>/gi)||[]).filter(t=>Number(hiAttr(t,'data-num')||hiAttr(t,'data-number'))===ep&&hiAttr(t,'data-ids'));

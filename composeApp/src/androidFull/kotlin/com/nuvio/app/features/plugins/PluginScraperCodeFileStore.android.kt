@@ -3,19 +3,24 @@ package com.nuvio.app.features.plugins
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 internal class PluginScraperCodeFileStore(
     private val root: File,
 ) {
-    private val lock = SynchronizedObject()
+    private val locksByFile = ConcurrentHashMap<String, SynchronizedObject>()
 
-    fun contains(profileId: Int, scraperId: String): Boolean =
-        scraperCodeFile(profileId, scraperId).isFile
+    fun contains(profileId: Int, scraperId: String): Boolean {
+        val file = scraperCodeFile(profileId, scraperId)
+        return synchronized(lockFor(file)) { file.isFile }
+    }
 
-    fun load(profileId: Int, scraperId: String): String? = synchronized(lock) {
-        val file = scraperCodeFile(profileId, scraperId).takeIf(File::isFile)
-            ?: return@synchronized null
-        runCatching { file.readText() }.getOrNull()
+    fun load(profileId: Int, scraperId: String): String? {
+        val file = scraperCodeFile(profileId, scraperId)
+        return synchronized(lockFor(file)) {
+            if (!file.isFile) return@synchronized null
+            runCatching { file.readText() }.getOrNull()
+        }
     }
 
     fun save(
@@ -25,11 +30,12 @@ internal class PluginScraperCodeFileStore(
         overwrite: Boolean,
     ): Boolean {
         val target = scraperCodeFile(profileId, scraperId)
-        if (!overwrite && target.isFile) return true
-        return synchronized(lock) {
+        return synchronized(lockFor(target)) {
             if (!overwrite && target.isFile) return@synchronized true
             val directory = target.parentFile ?: return@synchronized false
-            if (!directory.exists() && !directory.mkdirs()) return@synchronized false
+            if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
+                return@synchronized false
+            }
 
             val temporary = runCatching {
                 File.createTempFile("scraper-", ".tmp", directory)
@@ -61,4 +67,7 @@ internal class PluginScraperCodeFileStore(
         val fileName = "${pluginDigestHex("SHA256", scraperId)}.js"
         return root.resolve(profileId.toString()).resolve(fileName)
     }
+
+    private fun lockFor(file: File): SynchronizedObject =
+        locksByFile.computeIfAbsent(file.absolutePath) { SynchronizedObject() }
 }

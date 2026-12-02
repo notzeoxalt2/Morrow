@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import com.nuvio.app.core.ui.NuvioShelfSection
@@ -20,6 +21,7 @@ fun HomeCatalogRowSection(
     section: HomeCatalogSection,
     modifier: Modifier = Modifier,
     entries: List<MetaPreview> = section.items,
+    firstItemFocusRequester: FocusRequester? = null,
     watchedKeys: Set<String> = emptySet(),
     fullyWatchedSeriesKeys: Set<String> = emptySet(),
     sectionPadding: Dp? = null,
@@ -31,6 +33,7 @@ fun HomeCatalogRowSection(
         HomeCatalogRowSectionContent(
             section = section,
             entries = entries,
+            firstItemFocusRequester = firstItemFocusRequester,
             watchedKeys = watchedKeys,
             fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
             modifier = modifier.fillMaxWidth(),
@@ -44,6 +47,7 @@ fun HomeCatalogRowSection(
             HomeCatalogRowSectionContent(
                 section = section,
                 entries = entries,
+                firstItemFocusRequester = firstItemFocusRequester,
                 watchedKeys = watchedKeys,
                 fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
                 modifier = Modifier.fillMaxWidth(),
@@ -60,6 +64,7 @@ fun HomeCatalogRowSection(
 private fun HomeCatalogRowSectionContent(
     section: HomeCatalogSection,
     entries: List<MetaPreview>,
+    firstItemFocusRequester: FocusRequester?,
     watchedKeys: Set<String>,
     fullyWatchedSeriesKeys: Set<String>,
     modifier: Modifier,
@@ -70,6 +75,7 @@ private fun HomeCatalogRowSectionContent(
 ) {
     val posterCardStyle = rememberPosterCardStyleUiState()
 
+    val firstEntryKey = entries.firstOrNull()?.stableKey()
     NuvioShelfSection(
         title = section.title,
         entries = entries,
@@ -83,6 +89,7 @@ private fun HomeCatalogRowSectionContent(
     ) { item ->
         HomePosterCard(
             item = item,
+            focusRequester = firstItemFocusRequester.takeIf { item.stableKey() == firstEntryKey },
             useLandscapeBackdropMode = posterCardStyle.catalogLandscapeModeEnabled,
             isWatched = WatchingState.isPosterWatched(
                 watchedKeys = watchedKeys,

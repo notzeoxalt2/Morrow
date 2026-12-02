@@ -6,6 +6,40 @@ import kotlin.test.assertEquals
 class SeriesSeasonSupportTest {
 
     @Test
+    fun `anime classification is shared by type namespaces and metadata`() {
+        assertEquals(true, isAnimeContent("anime", "tmdb:1", "tmdb:1", null))
+        assertEquals(true, isAnimeContent("series", "anilist:20:1:1", "anilist:20", null))
+        assertEquals(true, isAnimeContent(
+            "series",
+            "tmdb:123:2:1",
+            "tmdb:123",
+            MetaDetails(id = "tmdb:123", type = "anime", name = "Series"),
+        ))
+        assertEquals(true, isAnimeContent(
+            "series",
+            "tmdb:123:2:1",
+            "tmdb:123",
+            MetaDetails(id = "tmdb:123", type = "series", name = "Series", genres = listOf("Animation"), country = "Japan"),
+        ))
+        assertEquals(true, isAnimeContent(
+            "series",
+            "tmdb:456:3:1",
+            "tmdb:456",
+            MetaDetails(id = "tmdb:456", type = "series", name = "Anime with sparse metadata", malId = 12345),
+        ))
+    }
+
+    @Test
+    fun `western animation does not get routed to anime providers by genre alone`() {
+        assertEquals(false, isAnimeContent(
+            "series",
+            "tmdb:123:1:1",
+            "tmdb:123",
+            MetaDetails(id = "tmdb:123", type = "series", name = "Western Cartoon", genres = listOf("Animation"), country = "US", language = "en"),
+        ))
+    }
+
+    @Test
     fun `normalize season number maps zero and null to specials`() {
         assertEquals(SPECIALS_SEASON_NUMBER, normalizeSeasonNumber(0))
         assertEquals(SPECIALS_SEASON_NUMBER, normalizeSeasonNumber(null))
@@ -124,6 +158,19 @@ class SeriesSeasonSupportTest {
         )
 
         assertEquals(51, meta.absoluteEpisodeNumber(season = 4, episode = 1))
+    }
+
+    @Test
+    fun `conflicting absolute episode mappings for one season coordinate are rejected`() {
+        val meta = MetaDetails(
+            id = "anime", type = "series", name = "Anime",
+            videos = listOf(
+                MetaVideo(id = "s4e1-a", title = "Episode 1", season = 4, episode = 1, absoluteEpisodeNumber = 51),
+                MetaVideo(id = "s4e1-b", title = "Episode 1", season = 4, episode = 1, absoluteEpisodeNumber = 63),
+            ),
+        )
+
+        assertEquals(null, meta.absoluteEpisodeNumber(season = 4, episode = 1))
     }
 
     @Test

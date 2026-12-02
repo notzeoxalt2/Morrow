@@ -264,6 +264,12 @@ internal fun audioTrackMatchesLanguage(track: AudioTrack, target: String): Boole
     )
 }
 
+/** Return the logical index for the first available preferred language. */
+internal fun preferredAudioTrackIndex(tracks: List<AudioTrack>, targets: List<String>): Int? =
+    targets.firstNotNullOfOrNull { target ->
+        tracks.firstOrNull { audioTrackMatchesLanguage(it, target) }?.index
+    }
+
 internal fun selectedAudioLanguageTarget(track: AudioTrack): String? {
     track.language
         ?.takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }

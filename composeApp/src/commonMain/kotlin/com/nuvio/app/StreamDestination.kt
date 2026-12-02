@@ -66,8 +66,12 @@ internal fun StreamDestination(
     onLandscapeLoadingChanged: (Boolean) -> Unit,
 ) {
     val onBack = rememberGuardedPopBackStack(navController, route)
-    val launch = remember(route.launchId) {
+    var manualSelectionRequested by rememberSaveable(route.launchId) { mutableStateOf(false) }
+    val storedLaunch = remember(route.launchId) {
         StreamLaunchStore.get(route.launchId)
+    }
+    val launch = storedLaunch?.let {
+        if (manualSelectionRequested) it.copy(manualSelection = true) else it
     }
     if (launch == null) {
         LaunchedEffect(route.launchId) {
@@ -169,7 +173,7 @@ internal fun StreamDestination(
                 contentKey = cacheKey,
                 url = "",
                 streamName = stream.streamLabel,
-                addonName = stream.addonName,
+                addonName = stream.playbackProviderName,
                 addonId = stream.addonId,
                 requestHeaders = emptyMap(),
                 responseHeaders = emptyMap(),
@@ -200,7 +204,7 @@ internal fun StreamDestination(
             streamSubtitle = stream.streamSubtitle,
             bingeGroup = stream.behaviorHints.bingeGroup,
             pauseDescription = pauseDescription,
-            providerName = stream.addonName,
+            providerName = stream.playbackProviderName,
             providerAddonId = stream.addonId,
             contentType = launch.type,
             videoId = effectiveVideoId,
@@ -444,7 +448,7 @@ internal fun StreamDestination(
                 contentKey = cacheKey,
                 url = sourceUrl,
                 streamName = stream.streamLabel,
-                addonName = stream.addonName,
+                addonName = stream.playbackProviderName,
                 addonId = stream.addonId,
                 requestHeaders = sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request),
                 responseHeaders = sanitizePlaybackResponseHeaders(stream.behaviorHints.proxyHeaders?.response),
@@ -480,7 +484,7 @@ internal fun StreamDestination(
             streamSubtitle = stream.streamSubtitle,
             bingeGroup = stream.behaviorHints.bingeGroup,
             pauseDescription = pauseDescription,
-            providerName = stream.addonName,
+            providerName = stream.playbackProviderName,
             providerAddonId = stream.addonId,
             contentType = launch.type,
             videoId = effectiveVideoId,
@@ -598,7 +602,7 @@ internal fun StreamDestination(
                 contentKey = cacheKey,
                 url = sourceUrl,
                 streamName = stream.streamLabel,
-                addonName = stream.addonName,
+                addonName = stream.playbackProviderName,
                 addonId = stream.addonId,
                 requestHeaders = sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request),
                 responseHeaders = sanitizePlaybackResponseHeaders(stream.behaviorHints.proxyHeaders?.response),
@@ -634,7 +638,7 @@ internal fun StreamDestination(
             streamSubtitle = stream.streamSubtitle,
             bingeGroup = stream.behaviorHints.bingeGroup,
             pauseDescription = pauseDescription,
-            providerName = stream.addonName,
+            providerName = stream.playbackProviderName,
             providerAddonId = stream.addonId,
             contentType = launch.type,
             videoId = effectiveVideoId,
@@ -754,6 +758,12 @@ internal fun StreamDestination(
                 showStatus = playerSettings.showPlayerLoadingStatus,
                 resolvingDebridStream = resolvingDebridStream,
                 onBack = onBack,
+                onChooseServer = if (!resolvingDebridStream && !autoPlayNavigationStarted) {
+                    {
+                        manualSelectionRequested = true
+                        StreamsRepository.consumeAutoPlay()
+                    }
+                } else null,
             )
         }
     }

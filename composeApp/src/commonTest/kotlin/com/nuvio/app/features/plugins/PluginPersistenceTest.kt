@@ -37,6 +37,33 @@ class PluginPersistenceTest {
     }
 
     @Test
+    fun bundledRepositoryRefreshesOnlyWhenItsVersionChanges() {
+        assertFalse(isBundledPluginRepositoryRefreshDue("1.8.4", "1.8.4"))
+        assertTrue(isBundledPluginRepositoryRefreshDue("1.8.3", "1.8.4"))
+        assertTrue(isBundledPluginRepositoryRefreshDue("1.8.4", null))
+    }
+
+    @Test
+    fun failedProviderUpdateRetainsTheLastCachedScript() {
+        val cached = pluginScraper("last-known-good provider code")
+        val result = cached.retainCachedCodeAfterLoadFailure(
+            scraperId = cached.id,
+            repositoryUrl = cached.repositoryUrl,
+            manifestScraper = PluginManifestScraper(
+                id = "scraper",
+                name = "Scraper",
+                version = "2.0.0",
+                filename = "scraper.js",
+            ),
+        )
+
+        assertEquals("last-known-good provider code", result.code)
+        assertEquals(cached.version, result.version)
+        assertTrue(result.description.contains("Using cached provider code v${cached.version}"))
+        assertTrue(result.enabled)
+    }
+
+    @Test
     fun metadataStateDoesNotSerializeScraperSourceCode() {
         val sourceCode = "module.exports = " + "x".repeat(4 * 1024 * 1024)
         val stored = PluginsUiState(

@@ -21,6 +21,9 @@ actual object AppUpdaterPlatform {
             contentTypes = listOf("application/vnd.android.package-archive"),
             preferredNameFragments = AndroidAppUpdaterPlatform.getSupportedAbis(),
             fallbackNameFragments = listOf("universal", "all"),
+            // Phone and TV are separate APKs in the same release: "...-tv-..." assets are TV builds.
+            excludedNameFragments = if (AndroidAppUpdaterPlatform.isTvBuild()) emptyList() else listOf("-tv-", "-tv.", "_tv_"),
+            requiredNameFragments = if (AndroidAppUpdaterPlatform.isTvBuild()) listOf("-tv-", "-tv.", "_tv_") else emptyList(),
         )
 
     actual val currentVersionName: String = AppVersionConfig.VERSION_NAME

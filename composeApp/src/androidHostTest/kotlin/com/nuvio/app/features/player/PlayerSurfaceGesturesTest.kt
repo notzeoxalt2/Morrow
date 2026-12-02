@@ -114,6 +114,20 @@ class PlayerSurfaceGesturesTest {
     }
 
     @Test
+    fun singleTapDispatchesWithoutWaitingForDoubleTapWindow() {
+        playbackReady.value = true
+        setContent()
+        compose.onNodeWithTag("surface").performTouchInput {
+            down(center)
+            up()
+        }
+        compose.runOnIdle {
+            assertEquals(1, taps)
+            assertEquals(0, doubleTaps)
+        }
+    }
+
+    @Test
     fun completingInitialLoadEnablesPlaybackGestures() {
         setContent()
         compose.runOnIdle { playbackReady.value = true }

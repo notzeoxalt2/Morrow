@@ -4,7 +4,9 @@ import co.touchlab.kermit.Logger
 import com.nuvio.app.features.plugins.PluginRuntimeResult
 import com.nuvio.app.features.plugins.PluginStorage
 import com.nuvio.app.features.plugins.PLUGIN_DEFAULT_EXECUTION_TIMEOUT_MS
+import com.nuvio.app.features.plugins.MAX_CONCURRENT_PLUGIN_STREAM_LOOKUPS
 import com.nuvio.app.features.plugins.pluginExecutionTimeoutMs
+import com.nuvio.app.features.streams.normalizeStreamUrl
 import com.nuvio.app.features.plugins.runtime.crypto.CryptoBridge
 import com.nuvio.app.features.plugins.runtime.dom.DomBridge
 import com.nuvio.app.features.plugins.runtime.host.HostApiRegistry
@@ -40,13 +42,15 @@ import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.generic_unknown
 import org.jetbrains.compose.resources.getString
 
-internal const val MAX_CONCURRENT_PLUGINS = 30
+// Each plugin owns a native QuickJS context. Keeping the fan-out below the common
+// scraper count avoids allocating dozens of native runtimes at once, which can
+// starve desktop UI work and push otherwise-fast provider scripts past timeout.
 internal const val PLUGIN_TIMEOUT_MS = PLUGIN_DEFAULT_EXECUTION_TIMEOUT_MS
 
 internal object PluginRuntime {
     private val log = Logger.withTag("PluginRuntime")
     private val json = Json { ignoreUnknownKeys = true }
-    private val scraperSemaphore = Semaphore(MAX_CONCURRENT_PLUGINS)
+    private val scraperSemaphore = Semaphore(MAX_CONCURRENT_PLUGIN_STREAM_LOOKUPS)
     private val searchPaused = MutableStateFlow(false)
 
     fun setSearchPaused(paused: Boolean) {
@@ -180,8 +184,8 @@ internal object PluginRuntime {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (t: Throwable) {
-            log.w(t) { "Plugin runtime failed safely for $scraperId" }
-            return emptyList()
+            log.w(t) { "Plugin runtime failed for $scraperId" }
+            throw t
         } finally {
             domBridge.clear()
         }
@@ -196,63 +200,188 @@ internal object PluginRuntime {
     """.trimIndent()
 
     private fun parseJsonResults(rawJson: String): List<PluginRuntimeResult> {
-        return runCatching {
-            val array = json.parseToJsonElement(rawJson) as? JsonArray ?: return emptyList()
-            array.mapNotNull { element ->
-                val item = element as? JsonObject ?: return@mapNotNull null
-                val url = when (val urlValue = item["url"]) {
-                    is JsonPrimitive -> urlValue.contentOrNull?.takeIf { it.isNotBlank() }
-                    is JsonObject -> urlValue["url"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                    else -> null
-                } ?: return@mapNotNull null
+        val payload = try {
+            json.parseToJsonElement(rawJson)
+        } catch (error: Throwable) {
+            throw IllegalStateException(
+                "Provider returned invalid JSON: ${error.message.orEmpty().take(160)}",
+                error,
+            )
+        }
+        val pluginError = (payload as? JsonObject)
+            ?.get("__morrow_error")
+            ?.jsonPrimitive
+            ?.contentOrNull
+            ?.trim()
+            ?.takeIf(String::isNotBlank)
+        if (pluginError != null) {
+            throw IllegalStateException(pluginError.take(240))
+        }
 
-                val headers = (item["headers"] as? JsonObject)
-                    ?.mapNotNull { (key, value) ->
-                        value.jsonPrimitive.contentOrNull?.let { key to it }
-                    }
-                    ?.toMap()
-                    ?.takeIf { it.isNotEmpty() }
+        val items = extractStreamObjects(payload)
+            ?: throw IllegalStateException(
+                "Provider returned an unsupported stream result format. Expected an array, a stream object, or a streams/results/sources/data wrapper."
+            )
+        if (items.isEmpty()) return emptyList()
 
-                val subtitles = (item["subtitles"] as? JsonArray)?.mapNotNull { subElement ->
-                    val subObj = subElement as? JsonObject ?: return@mapNotNull null
-                    val subUrl = subObj["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    val subLang = subObj["language"]?.jsonPrimitive?.contentOrNull ?: "Unknown"
-                    val subName = subObj["name"]?.jsonPrimitive?.contentOrNull
-                    val subHeaders = (subObj["headers"] as? JsonObject)
-                        ?.mapNotNull { (key, value) ->
-                            value.jsonPrimitive.contentOrNull?.let { key to it }
-                        }
-                        ?.toMap()
-                        ?.takeIf { it.isNotEmpty() }
-                    com.nuvio.app.features.plugins.PluginSubtitleResult(
-                        url = subUrl,
-                        language = subLang,
-                        name = subName,
-                        headers = subHeaders
-                    )
-                }?.takeIf { it.isNotEmpty() }
+        var invalidStreamCount = 0
+        val results = items.mapNotNull { item ->
+            val url = item.streamUrlOrNull() ?: run {
+                invalidStreamCount++
+                return@mapNotNull null
+            }
 
-                PluginRuntimeResult(
-                    title = item.stringOrNull("title") ?: item.stringOrNull("name") ?: runBlocking { getString(Res.string.generic_unknown) },
-                    name = item.stringOrNull("name"),
-                    url = url,
-                    quality = item.stringOrNull("quality"),
-                    size = item.stringOrNull("size"),
-                    language = item.stringOrNull("language"),
-                    provider = item.stringOrNull("provider"),
-                    type = item.stringOrNull("type"),
-                    seeders = item["seeders"]?.jsonPrimitive?.intOrNull,
-                    peers = item["peers"]?.jsonPrimitive?.intOrNull,
-                    infoHash = item.stringOrNull("infoHash"),
-                    headers = headers,
-                    subtitles = subtitles,
+            val headers = item.extractStreamHeaders()
+
+            val subtitles = (item["subtitles"] as? JsonArray)?.mapNotNull { subElement ->
+                val subObj = subElement as? JsonObject ?: return@mapNotNull null
+                val subUrl = subObj.streamUrlOrNull() ?: return@mapNotNull null
+                val subLang = subObj.stringOrNull("language") ?: subObj.stringOrNull("lang") ?: "Unknown"
+                val subName = subObj.stringOrNull("name") ?: subObj.stringOrNull("label")
+                val subHeaders = subObj.extractStreamHeaders()
+                com.nuvio.app.features.plugins.PluginSubtitleResult(
+                    url = subUrl,
+                    language = subLang,
+                    name = subName,
+                    headers = subHeaders
                 )
-            }.filter { it.url.isNotBlank() }
-        }.getOrElse { emptyList() }
+            }?.takeIf { it.isNotEmpty() }
+
+            PluginRuntimeResult(
+                title = item.stringOrNull("title") ?: item.stringOrNull("name") ?: runBlocking { getString(Res.string.generic_unknown) },
+                name = item.stringOrNull("name"),
+                url = url,
+                quality = item.stringOrNull("quality"),
+                size = item.extractStreamSize(),
+                language = item.stringOrNull("language"),
+                provider = item.stringOrNull("provider"),
+                type = item.stringOrNull("type"),
+                seeders = item.intOrNull("seeders"),
+                peers = item.intOrNull("peers"),
+                infoHash = item.stringOrNull("infoHash"),
+                headers = headers,
+                subtitles = subtitles,
+            )
+        }
+        if (results.isEmpty() && invalidStreamCount > 0) {
+            throw IllegalStateException(
+                "Provider returned ${items.size} stream result(s), but none contained a usable URL."
+            )
+        }
+        return results
+    }
+
+    /** Accept nested arrays, URL-only entries, quality maps, and common wrappers used by adapters. */
+    private fun extractStreamObjects(payload: JsonElement?, depth: Int = 0): List<JsonObject>? {
+        if (depth > 4) return null
+        return when (payload) {
+            is JsonArray -> {
+                if (payload.isEmpty()) return emptyList()
+                val nested = payload.mapNotNull { value ->
+                    extractStreamObjects(value, depth + 1)
+                        ?: (value as? JsonObject)?.let(::listOf)
+                }
+                if (nested.isEmpty()) null else nested.flatten().distinct()
+            }
+            is JsonObject -> {
+                if (payload.streamUrlOrNull() != null) {
+                    listOf(payload)
+                } else {
+                    val wrappers = listOf("streams", "results", "sources", "data", "result", "source", "stream", "links", "files", "playlists")
+                        .mapNotNull { wrapper -> payload[wrapper]?.let { extractStreamObjects(it, depth + 1) } }
+                    if (wrappers.isNotEmpty()) {
+                        wrappers.flatten().distinct()
+                    } else {
+                        // Some providers return quality-keyed maps, e.g. {"1080p":"https://..."}.
+                        val keyedStreams = payload.mapNotNull { (label, value) ->
+                            val stream = asStreamObject(value) ?: return@mapNotNull null
+                            if (stream["quality"] == null && label.matches(Regex("(?i)(?:auto|\\d{3,4}p|4k|8k)"))) {
+                                JsonObject(stream + ("quality" to JsonPrimitive(label)))
+                            } else {
+                                stream
+                            }
+                        }
+                        keyedStreams.takeIf { it.isNotEmpty() }
+                    }
+                }
+            }
+            is JsonPrimitive -> asStreamObject(payload)?.let(::listOf)
+            else -> null
+        }
+    }
+
+    private fun asStreamObject(value: JsonElement): JsonObject? = when (value) {
+        is JsonObject -> value.takeIf { it.streamUrlOrNull() != null }
+        is JsonPrimitive -> value.contentOrNull
+            ?.let(::normalizeStreamUrl)
+            ?.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+            ?.let { JsonObject(mapOf("url" to JsonPrimitive(it))) }
+        else -> null
+    }
+
+    private fun JsonObject.streamUrlOrNull(): String? {
+        val isExternalType = stringOrNull("type").equals("external", ignoreCase = true)
+        val keys = if (isExternalType) {
+            listOf("url", "file", "src", "streamUrl", "stream_url", "link", "href", "stream", "video_url", "playlist", "externalUrl")
+        } else {
+            listOf("url", "file", "src", "streamUrl", "stream_url", "link", "href", "stream", "video_url", "playlist")
+        }
+        return keys.firstNotNullOfOrNull { key ->
+            when (val value = this[key]) {
+                is JsonPrimitive -> value.contentOrNull?.let(::normalizeUsableStreamUrl)
+                is JsonObject -> listOf("url", "file", "src", "streamUrl", "stream_url", "link", "href")
+                    .firstNotNullOfOrNull { nestedKey ->
+                        (value[nestedKey] as? JsonPrimitive)?.contentOrNull?.let(::normalizeUsableStreamUrl)
+                    }
+                else -> null
+            }
+        }
+    }
+
+    private fun normalizeUsableStreamUrl(raw: String): String? {
+        val normalized = normalizeStreamUrl(raw)
+        if (normalized.isEmpty()) return null
+        if (normalized.equals("false", ignoreCase = true) ||
+            normalized.equals("none", ignoreCase = true) ||
+            normalized.startsWith("javascript:", ignoreCase = true) ||
+            normalized.startsWith("#")
+        ) {
+            return null
+        }
+        return normalized
+    }
+
+    private fun JsonObject.extractStreamHeaders(): Map<String, String>? {
+        val merged = LinkedHashMap<String, String>()
+        fun absorbHeaderObject(obj: JsonObject?) {
+            obj?.forEach { (key, value) ->
+                val cleanKey = key.trim()
+                val cleanVal = (value as? JsonPrimitive)?.contentOrNull?.trim()
+                if (cleanKey.isNotEmpty() && !cleanVal.isNullOrEmpty()) {
+                    merged.keys.removeAll { it.equals(cleanKey, ignoreCase = true) }
+                    merged[cleanKey] = cleanVal
+                }
+            }
+        }
+        val proxyRequestHeaders = ((this["behaviorHints"] as? JsonObject)?.get("proxyHeaders") as? JsonObject)
+            ?.get("request") as? JsonObject
+        absorbHeaderObject(proxyRequestHeaders)
+        absorbHeaderObject(this["requestHeaders"] as? JsonObject)
+        absorbHeaderObject(this["headers"] as? JsonObject)
+        return merged.takeIf { it.isNotEmpty() }
+    }
+
+    private fun JsonObject.extractStreamSize(): String? {
+        val raw = stringOrNull("size") ?: return null
+        if ('\n' !in raw && '\r' !in raw) return raw
+        return Regex("""(?i)\b\d+(?:[.,]\d+)?\s*(?:[KMGTP]i?B|Bytes)\b""").find(raw)?.value
     }
 
     private fun JsonObject.stringOrNull(key: String): String? =
-        this[key]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && !it.contains("[object") }
+        (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() && !it.contains("[object") }
+
+    private fun JsonObject.intOrNull(key: String): Int? =
+        (this[key] as? JsonPrimitive)?.intOrNull
 
     private suspend fun <T> runWhenSearchActive(block: suspend () -> T): T {
         while (true) {

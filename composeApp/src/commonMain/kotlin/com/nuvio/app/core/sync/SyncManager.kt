@@ -119,9 +119,13 @@ internal suspend fun runOrderedProfileSync(
 
     runStep(ProfileSyncStep.ProfileSettings, operations.pullProfileSettings)
     runStep(ProfileSyncStep.ProviderCredentials, operations.syncProviderCredentials)
-    runStep(ProfileSyncStep.Addons, operations.pullAddons)
-    if (pluginsEnabled) {
-        runStep(ProfileSyncStep.Plugins, operations.pullPlugins)
+    // Addons and plugin repositories are independent; fetch them together so a
+    // fresh install shows every provider as soon as possible.
+    coroutineScope {
+        launch { runStep(ProfileSyncStep.Addons, operations.pullAddons) }
+        if (pluginsEnabled) {
+            launch { runStep(ProfileSyncStep.Plugins, operations.pullPlugins) }
+        }
     }
 
     coroutineScope {

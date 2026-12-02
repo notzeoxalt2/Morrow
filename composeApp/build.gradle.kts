@@ -162,7 +162,7 @@ abstract class GenerateRuntimeConfigsTask : DefaultTask() {
                 |package com.nuvio.app.features.player.skip
                 |
                 |object IntroDbConfig {
-                |    const val URL = "${props.getProperty("INTRODB_API_URL", "")}" 
+                |    const val URL = "${props.getProperty("INTRODB_API_URL", "https://api.theintrodb.org/v4")}" 
                 |}
                 """.trimMargin()
             )
@@ -828,6 +828,9 @@ val windowsVcvarsRelativePath = when (windowsPlayerBridgeArch) {
 val windowsVcvarsPath = providers.gradleProperty("nuvio.windows.vcvars.path").orNull
     ?.takeIf { it.isNotBlank() }
 val windowsPlayerBridgeJavaHome = providers.systemProperty("java.home").get()
+// Optional LLVM/MinGW toolchain for Windows hosts without Visual Studio.
+val windowsMingwRoot = providers.gradleProperty("nuvio.windows.mingw.dir").orNull
+    ?.takeIf(String::isNotBlank)?.let(::File)
 val missingWindowsPlayerBridgeInputs = listOfNotNull(
     "WebView2.h".takeUnless { windowsWebView2IncludeDir.resolve("WebView2.h").exists() },
     "WebView2Loader.dll.lib".takeUnless { windowsWebView2LoaderLib.exists() },
@@ -842,6 +845,25 @@ val windowsPlayerBridgeCommand = if (missingWindowsPlayerBridgeInputs.isNotEmpty
         "cmd",
         "/c",
         "echo ${missingWindowsPlayerBridgeMessage.replace("\n", " ")} 1>&2 && exit /b 1",
+    )
+} else if (windowsMingwRoot != null) {
+    val target = when (windowsPlayerBridgeArch) {
+        "arm64" -> "aarch64"
+        "x86" -> "i686"
+        else -> "x86_64"
+    }
+    listOf(
+        File(windowsMingwRoot, "bin/$target-w64-mingw32-clang++.exe").absolutePath,
+        "-std=c++17", "-shared", "-O2", "-static",
+        "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-DWIN32_LEAN_AND_MEAN",
+        "-I${File(windowsPlayerBridgeJavaHome, "include").absolutePath}",
+        "-I${File(windowsPlayerBridgeJavaHome, "include/win32").absolutePath}",
+        "-I${windowsWebView2IncludeDir.absolutePath}",
+        windowsPlayerBridgeSource.asFile.absolutePath,
+        windowsWebView2LoaderLib.absolutePath,
+        "-lole32", "-luser32", "-lgdi32", "-ldwmapi", "-lshell32", "-luuid",
+        "-Wl,--out-implib,${windowsPlayerBridgeImportLib.get().asFile.absolutePath}",
+        "-o", windowsPlayerBridgeOutput.get().asFile.absolutePath,
     )
 } else {
     val sourceFile = windowsPlayerBridgeSource.asFile
@@ -924,6 +946,8 @@ val buildWindowsPlayerBridge = tasks.register<Exec>("buildWindowsPlayerBridge") 
     notCompatibleWithConfigurationCache("Builds a host-local player bridge against WebView2 and libmpv for Windows.")
     enabled = isWindowsHost
     inputs.file(windowsPlayerBridgeSource)
+    inputs.file(layout.projectDirectory.file("src/desktopMain/native/windows/mingw_callback.h"))
+    inputs.property("mingwToolchain", windowsMingwRoot?.absolutePath.orEmpty())
     if (windowsWebView2IncludeDir.exists()) {
         inputs.dir(windowsWebView2IncludeDir)
     }
@@ -932,8 +956,7 @@ val buildWindowsPlayerBridge = tasks.register<Exec>("buildWindowsPlayerBridge") 
     }
     outputs.file(windowsPlayerBridgeOutput)
     outputs.file(windowsPlayerBridgeImportLib)
-    outputs.file(windowsPlayerBridgePdb)
-    onlyIf { !windowsPlayerBridgeOutput.get().asFile.exists() }
+    if (windowsMingwRoot == null) outputs.file(windowsPlayerBridgePdb)
     commandLine(windowsPlayerBridgeCommand)
 }
 
@@ -1753,4 +1776,28 @@ configurations.matching { it.name == "iosMainImplementation" }.configureEach {
 configurations.all {
     exclude(group = "androidx.media3", module = "media3-exoplayer")
     exclude(group = "androidx.media3", module = "media3-ui")
+}
+
+if (isWindowsHost || isLinuxHost || isMacHost) {
+    val desktopMainComp = kotlin.jvm("desktop").compilations.getByName("main")
+    val desktopTestComp = kotlin.jvm("desktop").compilations.getByName("test")
+    tasks.register<JavaExec>("runStreamTester") {
+        group = "verification"
+        description = "Runs Morrow's standalone all-provider stream extraction & PC playback tester."
+        dependsOn("desktopTestClasses")
+        mainClass.set("com.nuvio.app.features.plugins.MorrowStandaloneStreamTesterKt")
+        classpath = desktopTestComp.output.allOutputs + desktopMainComp.output.allOutputs + configurations.getByName("desktopTestRuntimeClasspath")
+        jvmArgs("-Djava.awt.headless=true")
+        environment("MORROW_NATIVE_DECODE_SCRIPT", project.file("src/desktopTest/resources/morrow-native-decode.py").absolutePath)
+        val mpvDll = project.file("src/desktopMain/native/windows/runtime/libmpv-2.dll")
+        if (mpvDll.isFile) {
+            environment("MORROW_NATIVE_MPV_DLL", mpvDll.absolutePath)
+        }
+        doFirst {
+            file("build/tester-cp.txt").apply {
+                parentFile.mkdirs()
+                writeText(classpath.asPath)
+            }
+        }
+    }
 }

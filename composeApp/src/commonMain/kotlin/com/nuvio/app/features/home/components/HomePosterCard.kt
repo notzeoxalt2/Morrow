@@ -2,6 +2,7 @@ package com.nuvio.app.features.home.components
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
 import com.nuvio.app.core.ui.NuvioPosterCard
 import com.nuvio.app.core.ui.NuvioPosterShape
@@ -14,6 +15,7 @@ import com.nuvio.app.features.home.PosterShape
 fun HomePosterCard(
     item: MetaPreview,
     modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
     useLandscapeBackdropMode: Boolean = false,
     isWatched: Boolean = false,
     onClick: (() -> Unit)? = null,
@@ -31,8 +33,13 @@ fun HomePosterCard(
     ) { hoverModifier ->
         NuvioPosterCard(
             title = item.name,
-            imageUrl = if (isLandscapeMode) (item.banner ?: item.poster) else item.poster,
+            imageUrl = if (isLandscapeMode) {
+                item.banner?.takeIf(String::isNotBlank) ?: item.poster?.takeIf(String::isNotBlank)
+            } else {
+                item.poster?.takeIf(String::isNotBlank) ?: item.banner?.takeIf(String::isNotBlank)
+            },
             modifier = modifier.then(hoverModifier),
+            focusRequester = focusRequester,
             basePosterWidthDp = desktopCatalogShelfPosterBaseWidthDp(posterCardStyle.widthDp),
             shape = if (isLandscapeMode) NuvioPosterShape.Landscape else item.posterShape.toNuvioPosterShape(),
             detailLine = if (isLandscapeMode || posterCardStyle.hideLabelsEnabled) null else item.releaseInfo?.let { formatReleaseDateForDisplay(it) },

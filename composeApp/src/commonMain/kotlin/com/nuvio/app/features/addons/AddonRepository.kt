@@ -27,6 +27,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
@@ -47,6 +50,15 @@ private data class AddonPushItem(
 )
 
 private const val ADDON_PUSH_DEBOUNCE_MS = 500L
+private const val MAX_CACHED_MANIFESTS = 128
+private val ADDON_MANIFEST_CACHE_TTL = 15.minutes
+
+private data class CachedAddonManifest(
+    val manifest: AddonManifest,
+    val cachedAt: TimeMark,
+) {
+    fun isFresh(): Boolean = cachedAt.elapsedNow() < ADDON_MANIFEST_CACHE_TTL
+}
 
 object AddonRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -54,6 +66,10 @@ object AddonRepository {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val _uiState = MutableStateFlow(AddonsUiState())
     val uiState: StateFlow<AddonsUiState> = _uiState.asStateFlow()
+    // Manifest payloads are public and identical across profiles. Keep the last parsed
+    // value in memory so switching profiles can build Home immediately while refreshes
+    // revalidate each enabled addon in the background.
+    private val cachedManifests = MutableStateFlow<Map<String, CachedAddonManifest>>(emptyMap())
 
     private var initialized = false
     private var currentProfileId: Int = 1
@@ -67,13 +83,14 @@ object AddonRepository {
         currentProfileId = effectiveProfileId
         log.d { "initialize() — loading local addons for profile $currentProfileId" }
 
+        val hasStoredAddonList = AddonStorage.hasInstalledAddonUrls(currentProfileId)
         var storedUrls = dedupeManifestUrls(AddonStorage.loadInstalledAddonUrls(currentProfileId))
         val enabledByUrl = loadLocalEnabledStates()
         log.d { "initialize() — local addon count: ${storedUrls.size}" }
 
         val aioMetadataUrl = "https://aiometadata.elfhosted.com/stremio/68638a9b-71bd-4b0a-aa34-c9e6c7667906/manifest.json"
 
-        if (storedUrls.isEmpty()) {
+        if (storedUrls.isEmpty() && !hasStoredAddonList) {
             val defaults = listOf(
                 "https://v3-cinemeta.strem.io/manifest.json",
                 aioMetadataUrl,
@@ -91,7 +108,7 @@ object AddonRepository {
             }
             needsSave = true
         }
-        if (storedUrls.none { it.contains("aiometadata.elfhosted.com") }) {
+        if (storedUrls.isNotEmpty() && storedUrls.none { it.contains("aiometadata.elfhosted.com") }) {
             storedUrls = storedUrls + aioMetadataUrl
             needsSave = true
         }
@@ -101,9 +118,19 @@ object AddonRepository {
         }
 
         val existingByUrl = _uiState.value.addons.associateBy(ManagedAddon::manifestUrl)
+        val knownByUrl = storedUrls.associateWith { manifestUrl ->
+            existingByUrl[manifestUrl]
+                ?: cachedManifests.value[manifestUrl]?.manifest?.let { manifest ->
+                    ManagedAddon(
+                        manifestUrl = manifestUrl,
+                        manifest = manifest,
+                        isRefreshing = false,
+                    )
+                }
+        }
         _uiState.value = AddonsUiState(
             addons = storedUrls.map { manifestUrl ->
-                existingByUrl[manifestUrl].toPendingAddon(
+                knownByUrl[manifestUrl].toPendingAddon(
                     manifestUrl = manifestUrl,
                     enabled = enabledByUrl[manifestUrl],
                 )
@@ -111,9 +138,9 @@ object AddonRepository {
         )
 
         storedUrls.forEach { manifestUrl ->
-            val existing = existingByUrl[manifestUrl]
             val addon = _uiState.value.addons.firstOrNull { it.manifestUrl == manifestUrl }
-            if (addon?.enabled == true && (existing == null || (addon.manifest == null && !addon.isRefreshing))) {
+            val cachedManifestIsStale = cachedManifests.value[manifestUrl]?.isFresh() != true
+            if (addon?.enabled == true && cachedManifestIsStale) {
                 refreshAddon(manifestUrl)
             }
         }
@@ -122,6 +149,7 @@ object AddonRepository {
     fun onProfileChanged(profileId: Int) {
         val effectiveProfileId = resolveEffectiveProfileId(profileId)
         if (effectiveProfileId == currentProfileId && initialized) return
+        rememberLoadedManifests(_uiState.value.addons)
         cancelActiveRefreshes()
         currentProfileId = effectiveProfileId
         initialized = false
@@ -132,6 +160,7 @@ object AddonRepository {
         cancelActiveRefreshes()
         pushJobsByProfile.values.forEach(Job::cancel)
         pushJobsByProfile.clear()
+        cachedManifests.value = emptyMap()
         currentProfileId = 1
         initialized = false
         _uiState.value = AddonsUiState()
@@ -222,6 +251,7 @@ object AddonRepository {
         } catch (error: Throwable) {
             return AddAddonResult.Error(error.message ?: getString(Res.string.addon_load_manifest_failed))
         }
+        rememberManifest(manifestUrl, manifest)
 
         _uiState.update { current ->
             current.copy(
@@ -325,12 +355,15 @@ object AddonRepository {
                     val payload = fetchAddonResponseText(
                         url = manifestUrl,
                         forceRefresh = forceRefresh,
+                        // A dead addon host must not hold the whole list in "refreshing" for 60 s.
+                        timeoutMillis = 12_000L,
                     )
                     AddonManifestParser.parse(
                         manifestUrl = manifestUrl,
                         payload = payload,
                     )
                 }
+                result.getOrNull()?.let { manifest -> rememberManifest(manifestUrl, manifest) }
 
                 _uiState.update { current ->
                     current.copy(
@@ -419,6 +452,31 @@ object AddonRepository {
                     }
                 },
             )
+        }
+    }
+
+    private fun rememberLoadedManifests(addons: List<ManagedAddon>) {
+        val loaded = addons.mapNotNull { addon -> addon.manifest?.let { addon.manifestUrl to it } }
+        if (loaded.isEmpty()) return
+        val cachedAt = TimeSource.Monotonic.markNow()
+        cachedManifests.update { current ->
+            LinkedHashMap(current).apply {
+                loaded.forEach { (url, manifest) ->
+                    if (get(url)?.manifest != manifest) {
+                        put(url, CachedAddonManifest(manifest, cachedAt))
+                    }
+                }
+                while (size > MAX_CACHED_MANIFESTS) remove(keys.first())
+            }
+        }
+    }
+
+    private fun rememberManifest(url: String, manifest: AddonManifest) {
+        cachedManifests.update { current ->
+            LinkedHashMap(current).apply {
+                put(url, CachedAddonManifest(manifest, TimeSource.Monotonic.markNow()))
+                while (size > MAX_CACHED_MANIFESTS) remove(keys.first())
+            }
         }
     }
 

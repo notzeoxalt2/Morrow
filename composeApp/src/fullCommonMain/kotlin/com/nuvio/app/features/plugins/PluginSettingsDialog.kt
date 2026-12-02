@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.nuvio.app.core.ui.NuvioInputField
 import com.nuvio.app.core.ui.NuvioPrimaryButton
+import com.nuvio.app.features.streams.StreamSessionCache
 import kotlinx.serialization.json.*
 
 @Composable
@@ -193,6 +194,7 @@ fun PluginSettingsDialog(
                         onClick = {
                             val result = JsonObject(currentSettings.toMap())
                             PluginStorage.saveScraperSettings(scraperId, result.toString())
+                            StreamSessionCache.clear()
                             onDismiss()
                         },
                         modifier = Modifier.width(100.dp)

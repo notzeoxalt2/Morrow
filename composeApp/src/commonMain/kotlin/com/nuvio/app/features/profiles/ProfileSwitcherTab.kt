@@ -105,6 +105,7 @@ fun ProfileSwitcherTab(
     onAddProfileRequested: () -> Unit,
     triggerContent: (@Composable (selected: Boolean) -> Unit)? = null,
     openPopupOnClick: Boolean = false,
+    onSettingsRequested: (() -> Unit)? = null,
     onPopupStateChanged: ((Boolean) -> Unit)? = null,
     avatarSize: Int = 28,
     hazeState: HazeState? = null,
@@ -114,6 +115,8 @@ fun ProfileSwitcherTab(
 ) {
     val profileState by ProfileRepository.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val popupFocusRequester = remember { FocusRequester() }
+    val settingsFocusRequester = remember { FocusRequester() }
     val activeProfile = profileState.activeProfile
     val profiles = profileState.profiles
     val avatars by AvatarRepository.avatars.collectAsStateWithLifecycle()
@@ -217,6 +220,13 @@ fun ProfileSwitcherTab(
         }
     }
 
+    LaunchedEffect(popupVisible) {
+        if (popupVisible) {
+            delay(50)
+            popupFocusRequester.requestFocus()
+        }
+    }
+
     Box(
         modifier = modifier
             .onGloballyPositioned { triggerCoordinates = it }
@@ -299,15 +309,33 @@ fun ProfileSwitcherTab(
                     hazeState = hazeState,
                     opensBelow = opensBelow,
                     availableHeight = availableHeight,
-                    modifier = Modifier.graphicsLayer {
-                        alpha = popupAlpha.value
-                        scaleX = popupScale.value
-                        scaleY = popupScale.value
-                        transformOrigin = TransformOrigin(
-                            0.5f,
-                            if (opensBelow) 0f else 1f,
-                        )
-                    },
+                    modifier = Modifier
+                        .focusRequester(popupFocusRequester)
+                        .focusable()
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                                if (pinProfile != null) pinProfile = null else showPopup = false
+                                true
+                            } else if (
+                                event.type == KeyEventType.KeyDown &&
+                                event.key == Key.DirectionDown &&
+                                onSettingsRequested != null
+                            ) {
+                                settingsFocusRequester.requestFocus()
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        .graphicsLayer {
+                            alpha = popupAlpha.value
+                            scaleX = popupScale.value
+                            scaleY = popupScale.value
+                            transformOrigin = TransformOrigin(
+                                0.5f,
+                                if (opensBelow) 0f else 1f,
+                            )
+                        },
                     onBoundsChanged = { index, bounds -> profileBubbleBounds[index] = bounds },
                     onDismissRequest = dismissPopup,
                     onProfileSelected = ::chooseProfile,
@@ -315,6 +343,13 @@ fun ProfileSwitcherTab(
                         showPopup = false
                         onAddProfileRequested()
                     },
+                    onSettingsRequested = onSettingsRequested?.let { requestSettings ->
+                        {
+                            showPopup = false
+                            requestSettings()
+                        }
+                    },
+                    settingsFocusRequester = settingsFocusRequester.takeIf { onSettingsRequested != null },
                     onPinCancelled = { pinProfile = null },
                     onPinVerified = { profile ->
                         if (

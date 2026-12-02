@@ -279,10 +279,25 @@ fun StreamsScreen(
             type = type,
             videoId = videoId,
             parentMetaId = parentMetaId,
+            title = title,
             season = seasonNumber,
             episode = episodeNumber,
             manualSelection = manualSelection,
         )
+    }
+
+    // Continue Watching can open streams before the title's detail screen has
+    // populated metadata. Resolve that exact parent in the background and only
+    // retry once if it is anime; ordinary movie/TV results can load immediately.
+    LaunchedEffect(type, videoId, parentMetaId, seasonNumber, episodeNumber, manualSelection) {
+        val lookupId = parentMetaId.takeIf { it.isNotBlank() } ?: videoId
+        if (MetaDetailsRepository.prepareAnimeMetadataForStream(parentMetaType, lookupId)) {
+            StreamsRepository.reload(
+                type = type, videoId = videoId, parentMetaId = parentMetaId,
+                title = title, season = seasonNumber, episode = episodeNumber,
+                manualSelection = manualSelection,
+            )
+        }
     }
 
     LaunchedEffect(uiState.groups, storedProgress?.providerAddonId, preferredFilterApplied) {
@@ -876,8 +891,7 @@ internal fun ProviderFilterRow(
     modifier: Modifier = Modifier,
 ) {
     // Keep completed zero-result sources visible so users can tell they were checked.
-    val addonGroups = groups.providerSections()
-        .sortedBy { providerDisplayName(it.addonName).lowercase() }
+    val addonGroups = groups.providerSections().sortedForProviderView(selectedFilter)
     val scrollState = rememberScrollState()
 
     Row(
@@ -1049,10 +1063,10 @@ internal fun StreamList(
     modifier: Modifier = Modifier,
 ) {
     val filteredGroups = uiState.filteredGroups
-    val hasAnyStreams = filteredGroups.any { it.streams.isNotEmpty() }
     val anyLoading = filteredGroups.any { it.isLoading }
-    val streamSections = remember(filteredGroups, uiState.groups) {
-        buildStreamSectionRenderModels(filteredGroups, uiState.groups)
+    val listStatus = uiState.streamListStatus()
+    val streamSections = remember(filteredGroups, uiState.groups, uiState.selectedFilter) {
+        buildStreamSectionRenderModels(filteredGroups, uiState.groups, uiState.selectedFilter)
     }
     val torrentNotSupportedText = stringResource(Res.string.streams_torrent_not_supported)
     val listState = rememberLazyListState()
@@ -1078,7 +1092,7 @@ internal fun StreamList(
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             when {
-                filteredGroups.isEmpty() && uiState.isAnyLoading -> {
+                listStatus == StreamListStatus.Loading -> {
                     item(
                         key = "streams_loading",
                         contentType = STREAM_CONTENT_TYPE_LOADING,
@@ -1087,7 +1101,7 @@ internal fun StreamList(
                     }
                 }
 
-                !hasAnyStreams && !uiState.isAnyLoading -> {
+                listStatus == StreamListStatus.Empty -> {
                     item(
                         key = "streams_empty",
                         contentType = STREAM_CONTENT_TYPE_EMPTY,
@@ -1097,7 +1111,10 @@ internal fun StreamList(
                                 group = filteredGroups.providerSections(uiState.groups).firstOrNull(),
                             )
                         } else {
-                            EmptyStateBlock(reason = uiState.emptyStateReason)
+                            EmptyStateBlock(
+                                reason = uiState.emptyStateReason,
+                                providerFailures = filteredGroups.providerFailureSummaries(),
+                            )
                         }
                     }
                 }
@@ -1120,14 +1137,6 @@ internal fun StreamList(
                             resumePositionMs = resumePositionMs,
                             resumeProgressFraction = resumeProgressFraction,
                         )
-                    }
-                    if (streamSections.isEmpty() && uiState.isAnyLoading) {
-                        item(
-                            key = "streams_loading",
-                            contentType = STREAM_CONTENT_TYPE_LOADING,
-                        ) {
-                            LoadingStateBlock(findingStreamsText = findingStreamsText)
-                        }
                     }
                     if (anyLoading) {
                         item(
@@ -1160,8 +1169,10 @@ internal fun StreamList(
 private fun buildStreamSectionRenderModels(
     groups: List<AddonStreamGroup>,
     allGroupsForLinkDetection: List<AddonStreamGroup> = groups,
+    selectedFilter: String? = null,
 ): List<StreamSectionRenderModel> =
     groups.providerSections(allGroupsForLinkDetection)
+        .sortedForProviderView(selectedFilter)
         .withDuplicateSafeLazyKeys { group -> streamSectionRenderKey(group) }
         .mapIndexed { index, keyedGroup ->
             val group = keyedGroup.value
@@ -1222,7 +1233,11 @@ private fun LazyListScope.streamSection(
             contentType = STREAM_CONTENT_TYPE_SECTION_HEADER,
         ) {
             StreamSectionHeader(
-                addonName = group.addonName,
+                addonName = if (group.isHindiGroup() && !group.addonName.contains("hindi", ignoreCase = true)) {
+                    "${group.addonName} · Hindi"
+                } else {
+                    group.addonName
+                },
                 isLoading = group.isLoading,
                 fetchingText = fetchingText,
             )
@@ -1675,7 +1690,7 @@ private fun StreamActionsSheet(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = stream.streamLabel,
+                    text = stream.displayStreamLabel(),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.SemiBold,
@@ -1798,6 +1813,7 @@ private fun LoadingStateBlock(
 @Composable
 private fun EmptyStateBlock(
     reason: StreamsEmptyStateReason?,
+    providerFailures: List<Pair<String, String>> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val title: String
@@ -1849,6 +1865,24 @@ private fun EmptyStateBlock(
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             textAlign = TextAlign.Center,
         )
+        if (providerFailures.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Provider checks",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            providerFailures.forEach { (provider, failure) ->
+                Text(
+                    text = "$provider · $failure",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -1871,7 +1905,7 @@ private fun ProviderEmptyStateBlock(group: AddonStreamGroup?, modifier: Modifier
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            text = group?.error?.takeIf { it.isNotBlank() }
+            text = group?.error?.takeIf { it.isNotBlank() }?.let(::providerFailureSummary)
                 ?: "This provider returned no streams for the selected title and episode.",
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp),
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),

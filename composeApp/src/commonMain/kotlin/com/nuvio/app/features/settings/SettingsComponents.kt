@@ -1,9 +1,16 @@
 package com.nuvio.app.features.settings
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,9 +40,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -155,48 +164,48 @@ internal fun TabletPageHeader(
 @Composable
 internal fun SettingsSidebarItem(
     label: String,
-    icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
     val tokens = MaterialTheme.nuvio
-    val primary = tokens.colors.accent
-    val background = if (selected) primary.copy(alpha = tokens.opacity.hover) else Color.Transparent
-    val iconChip = if (selected) primary.copy(alpha = tokens.opacity.selected) else Color.Transparent
-    val contentColor = if (selected) tokens.colors.textPrimary else tokens.colors.textMuted
+    val interactionSource = androidx.compose.runtime.remember(label) { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val contentColor by animateColorAsState(
+        targetValue = if (selected || hovered) Color.White else Color.White.copy(alpha = 0.64f),
+        animationSpec = tween(160, easing = FastOutSlowInEasing),
+        label = "settings_sidebar_text_color",
+    )
+    val labelScale by animateFloatAsState(
+        targetValue = if (hovered) 1.015f else 1f,
+        animationSpec = tween(140, easing = FastOutSlowInEasing),
+        label = "settings_sidebar_hover",
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = tokens.spacing.listGap, vertical = NuvioTokens.Space.s2)
-            .background(background, RoundedCornerShape(NuvioTokens.Space.s10))
-            .clickable(onClick = onClick)
+            .hoverable(interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .padding(horizontal = tokens.spacing.screenHorizontal, vertical = tokens.spacing.listGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(
-            modifier = Modifier.size(tokens.icons.xl),
-            color = iconChip,
-            shape = RoundedCornerShape(NuvioTokens.Radius.md),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (selected) primary else contentColor,
-                )
-            }
-        }
-        Spacer(modifier = Modifier.width(tokens.spacing.listGap))
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(22.dp)
+                .background(
+                    if (selected) Color(0xFFE50914) else Color.Transparent,
+                    RoundedCornerShape(2.dp),
+                ),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = label,
+            modifier = Modifier.scale(labelScale),
             style = MaterialTheme.typography.bodyLarge,
             color = contentColor,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         )
     }
 }

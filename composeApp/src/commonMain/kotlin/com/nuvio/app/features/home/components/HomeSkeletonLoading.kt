@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.isDesktop
+import com.nuvio.app.isTv
 import com.nuvio.app.core.ui.SkeletonBlock
 import com.nuvio.app.core.ui.SkeletonPosterRow
 import com.nuvio.app.core.ui.desktopCatalogShelfPosterBaseWidthDp
@@ -47,7 +48,8 @@ fun HomeSkeletonHero(
             maxWidthDp = maxWidth.value,
             viewportHeightDp = viewportHeight?.value,
             mobileBelowSectionHeightHintDp = mobileBelowSectionHeightHint?.value,
-            preferDesktopLayout = isDesktop,
+            preferDesktopLayout = isDesktop || isTv,
+            preferTelevisionLayout = isTv,
         )
         val containerWidth = maxWidth
         val contentHorizontalPadding = sectionPadding ?: layout.contentHorizontalPadding
@@ -148,7 +150,7 @@ fun HomeSkeletonRow(
     horizontalPadding: Dp? = null,
 ) {
     val posterCardStyle = rememberPosterCardStyleUiState()
-    val basePosterWidthDp = if (isDesktop) {
+    val basePosterWidthDp = if (isDesktop || isTv) {
         desktopCatalogShelfPosterBaseWidthDp(posterCardStyle.widthDp)
     } else {
         posterCardStyle.widthDp
@@ -161,7 +163,7 @@ fun HomeSkeletonRow(
     val skeletonHeight = if (posterCardStyle.catalogLandscapeModeEnabled) {
         landscapePosterHeightForWidth(skeletonWidth)
     } else {
-        if (isDesktop) {
+        if (isDesktop || isTv) {
             ((posterCardStyle.heightDp * basePosterWidthDp.toFloat()) / posterCardStyle.widthDp).toInt().dp
         } else {
             posterCardStyle.heightDp.dp

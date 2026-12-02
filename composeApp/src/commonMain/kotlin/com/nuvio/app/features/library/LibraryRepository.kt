@@ -617,7 +617,19 @@ object LibraryRepository {
         }
     }
 
+    /**
+     * Encoding the whole library and writing it used to run on the UI thread on every
+     * "My List" click (a visible hitch). Writes now go through one background writer;
+     * the revision check below keeps them in order and drops stale snapshots.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val persistScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1)) }
+
     private fun persist(snapshot: LibraryLocalSnapshot) {
+        persistScope.launch { persistNow(snapshot) }
+    }
+
+    private fun persistNow(snapshot: LibraryLocalSnapshot) {
         val payload = LibraryStoragePayloadCodec.encode(snapshot)
         synchronized(persistenceLock) {
             val profileId = snapshot.token.profileId
@@ -682,7 +694,7 @@ object LibraryRepository {
 }
 
 internal const val LOCAL_LIBRARY_LIST_KEY = "local"
-private const val DEFAULT_LOCAL_LIBRARY_TAB_TITLE = "Nuvio Library"
+private const val DEFAULT_LOCAL_LIBRARY_TAB_TITLE = "Morrow Library"
 private const val DEFAULT_LIBRARY_OTHER_TITLE = "Other"
 
 internal fun localLibraryListTab(): TrackingLibraryTab =

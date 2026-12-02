@@ -1,5 +1,12 @@
 package com.nuvio.app.core.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -39,6 +46,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
@@ -51,8 +60,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.nuvio.app.isDesktop
+import com.nuvio.app.isTv
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.home_view_all
 import nuvio.composeapp.generated.resources.poster_logo_content_description
@@ -237,6 +249,7 @@ fun NuvioPosterCard(
     bottomLeftLogoUrl: String? = null,
     bottomLeftText: String? = null,
     isWatched: Boolean = false,
+    focusRequester: FocusRequester? = null,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -268,6 +281,7 @@ fun NuvioPosterCard(
                     shape = cardShape,
                     surface = NuvioCardDepthSurface.Posters,
                 )
+                .then(focusRequester?.let(Modifier::focusRequester) ?: Modifier)
                 .posterCardClickable(
                     onClick = onClick,
                     onLongClick = onLongClick,
@@ -360,11 +374,16 @@ private fun NuvioShelfSectionHeader(
     viewAllPillSize: NuvioViewAllPillSize = NuvioViewAllPillSize.Default,
 ) {
     val tokens = MaterialTheme.nuvio
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
     Column(
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .animateContentSize(animationSpec = tween(180))
+                .then(if (isDesktop) Modifier.hoverable(interactionSource) else Modifier),
             horizontalArrangement = Arrangement.spacedBy(tokens.spacing.controlGap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -378,18 +397,44 @@ private fun NuvioShelfSectionHeader(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val viewAllPlaceholderModifier = if (onViewAllClick == null) {
-                Modifier
-                    .alpha(0f)
-                    .clearAndSetSemantics { }
+            if (isDesktop && onViewAllClick != null) {
+                AnimatedVisibility(
+                    visible = isHovered,
+                    enter = fadeIn(tween(140)) + expandHorizontally(tween(180)),
+                    exit = fadeOut(tween(100)) + shrinkHorizontally(tween(140)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clickable(onClick = onViewAllClick)
+                            .padding(end = NuvioTokens.Space.s8),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.home_view_all),
+                            color = tokens.colors.textPrimary,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = tokens.colors.textPrimary,
+                            modifier = Modifier.size(tokens.icons.sm),
+                        )
+                    }
+                }
             } else {
-                Modifier
+                val viewAllPlaceholderModifier = if (onViewAllClick == null) {
+                    Modifier.alpha(0f).clearAndSetSemantics { }
+                } else Modifier
+                NuvioViewAllPill(
+                    onClick = onViewAllClick,
+                    size = viewAllPillSize,
+                    modifier = viewAllPlaceholderModifier,
+                )
             }
-            NuvioViewAllPill(
-                onClick = onViewAllClick,
-                size = viewAllPillSize,
-                modifier = viewAllPlaceholderModifier,
-            )
         }
     }
 }
@@ -425,15 +470,16 @@ private fun NuvioViewAllPill(
 }
 
 internal const val NuvioDesktopCatalogShelfPosterScale = 1.4f
+internal const val NuvioTvCatalogShelfPosterScale = 1.55f
 private const val DesktopPosterHoverScale = 1.045f
 
 internal fun desktopCatalogShelfPosterBaseWidthDp(
     basePosterWidthDp: Int,
 ): Int =
-    if (isDesktop) {
-        (basePosterWidthDp * NuvioDesktopCatalogShelfPosterScale).roundToInt()
-    } else {
-        basePosterWidthDp
+    when {
+        isTv -> (basePosterWidthDp * NuvioTvCatalogShelfPosterScale).roundToInt()
+        isDesktop -> (basePosterWidthDp * NuvioDesktopCatalogShelfPosterScale).roundToInt()
+        else -> basePosterWidthDp
     }
 
 internal fun Modifier.nuvioShelfHoverOverdraw(inset: Dp): Modifier {

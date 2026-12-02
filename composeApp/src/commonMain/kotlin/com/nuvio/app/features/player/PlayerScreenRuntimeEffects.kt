@@ -8,7 +8,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.nuvio.app.features.details.MetaDetailsRepository
-import com.nuvio.app.features.details.absoluteEpisodeNumber
 import com.nuvio.app.features.details.isAnimeCatalog
 import com.nuvio.app.features.anime.AnimeMetadataService
 import com.nuvio.app.features.p2p.P2pSettingsRepository
@@ -20,8 +19,10 @@ import com.nuvio.app.features.player.skip.NextEpisodeInfo
 import com.nuvio.app.features.player.skip.PlayerNextEpisodeRules
 import com.nuvio.app.features.player.skip.SkipIntroRepository
 import com.nuvio.app.features.player.skip.SkipIntervalLookup
+import com.nuvio.app.features.player.skip.animeEpisodeMappingKey
 import com.nuvio.app.features.player.skip.autoSkipKey
 import com.nuvio.app.features.player.skip.autoSkipKeysCompletedBy
+import com.nuvio.app.features.player.skip.fitsPlaybackDuration
 import com.nuvio.app.features.player.skip.resolveSkipIntervalLookup
 import com.nuvio.app.features.streams.BingeGroupCacheRepository
 import com.nuvio.app.features.streams.StreamLinkCacheRepository
@@ -451,6 +452,22 @@ private fun PlayerScreenRuntime.BindPlayerUiVisibilityEffects() {
 
 @Composable
 private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
+    val animeEpisodeMapping = animeEpisodeMappingKey(
+        meta = playerMeta,
+        season = activeSeasonNumber,
+        episode = activeEpisodeNumber,
+    )
+    val isAnimeContent = parentMetaType.equals("anime", ignoreCase = true) ||
+        playerMeta?.type.equals("anime", ignoreCase = true) ||
+        playerMeta?.isAnimeCatalog() == true ||
+        playerMeta?.genres?.any { it.equals("Anime", ignoreCase = true) || it.contains("anime", ignoreCase = true) } == true ||
+        parentMetaId.startsWith("anilist:", ignoreCase = true) ||
+        parentMetaId.startsWith("mal:", ignoreCase = true) ||
+        parentMetaId.startsWith("kitsu:", ignoreCase = true)
+    val isMovieContent = parentMetaType.equals("movie", ignoreCase = true) ||
+        playerMeta?.type.equals("movie", ignoreCase = true) ||
+        contentType.equals("movie", ignoreCase = true)
+
     LaunchedEffect(activeVideoId, activeSeasonNumber, activeEpisodeNumber, parentMetaId, parentMetaType) {
         parentalWarnings = emptyList()
         showParentalGuide = false
@@ -472,12 +489,20 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         }
     }
 
+    val imdbForSkip = parentMetaId.takeIf { it.matches(Regex("tt\\d+", RegexOption.IGNORE_CASE)) }
+        ?: listOfNotNull(metaUiState.meta, playerMeta)
+            .firstOrNull { it.id == parentMetaId && !it.imdbId.isNullOrBlank() }
+            ?.imdbId
+        ?: activeVideoId.orEmpty().substringBefore(':').takeIf { it.matches(Regex("tt\\d+", RegexOption.IGNORE_CASE)) }
+
     LaunchedEffect(
         activeVideoId,
         activeSeasonNumber,
         activeEpisodeNumber,
         parentMetaId,
-        playerMeta?.malId,
+        imdbForSkip,
+        animeEpisodeMapping,
+        isMovieContent,
         playerSettingsUiState.skipIntroEnabled,
     ) {
         val seasonNumber = activeSeasonNumber
@@ -494,33 +519,25 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
 
         if (!playerSettingsUiState.skipIntroEnabled) return@LaunchedEffect
 
-        val episodeMeta = playerMeta?.videos?.firstOrNull {
-            it.season == seasonNumber && it.episode == episodeNumber
+        if (isMovieContent) {
+            val movieImdbId = imdbForSkip ?: return@LaunchedEffect
+            skipIntervals = SkipIntroRepository.getMovieSkipIntervals(movieImdbId)
+            return@LaunchedEffect
         }
-        val absoluteEpisode = episodeMeta?.absoluteEpisodeNumber?.takeIf { it > 0 }
-            ?: playerMeta?.absoluteEpisodeNumber(seasonNumber, episodeNumber)
-        val malEpisodeLookup = com.nuvio.app.features.anime.resolveAnimeMalEpisodeLookup(
-            malId = playerMeta?.malId,
-            episodeMalId = episodeMeta?.animeMalId,
-            season = seasonNumber,
-            episode = episodeNumber,
-            absoluteEpisode = absoluteEpisode,
-        )
+
+        val malEpisodeLookup = animeEpisodeMapping.resolve(seasonNumber, episodeNumber)
+        val imdbFromContent = imdbForSkip
         val lookup = resolveSkipIntervalLookup(
             videoId = activeVideoId,
             season = seasonNumber,
             episode = episodeNumber,
             mappedMalId = malEpisodeLookup?.malId,
             mappedMalEpisode = malEpisodeLookup?.episode,
-            absoluteEpisode = absoluteEpisode,
+            absoluteEpisode = animeEpisodeMapping.absoluteEpisodeNumber,
+            fallbackImdbId = imdbFromContent,
         ) ?: return@LaunchedEffect
 
         launch {
-            val imdbFromContent = parentMetaId.takeIf { it.startsWith("tt") }
-                ?: (metaUiState.meta ?: playerMeta)
-                    ?.takeIf { it.id == parentMetaId }
-                    ?.imdbId
-                    ?.takeIf { it.startsWith("tt") }
             val intervals = when (lookup) {
                 is SkipIntervalLookup.Imdb -> SkipIntroRepository.getSkipIntervals(
                     imdbId = lookup.imdbId,
@@ -541,8 +558,23 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                     imdbSeason = seasonNumber,
                     imdbEpisode = episodeNumber ?: lookup.episode,
                 )
+                is SkipIntervalLookup.AniList -> SkipIntroRepository.getSkipIntervalsForAniList(
+                    anilistId = lookup.anilistId,
+                    episode = lookup.episode,
+                    imdbId = imdbFromContent,
+                    imdbSeason = seasonNumber,
+                    imdbEpisode = episodeNumber ?: lookup.episode,
+                )
             }
             skipIntervals = intervals
+        }
+    }
+
+    LaunchedEffect(playerMeta, isAnimeContent) {
+        fillerEpisodeKeys = if (isAnimeContent) {
+            runCatching { com.nuvio.app.features.anime.animeFillerEpisodeKeys(playerMeta) }.getOrDefault(emptySet())
+        } else {
+            emptySet()
         }
     }
 
@@ -550,35 +582,17 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
         activeVideoId,
         activeSeasonNumber,
         activeEpisodeNumber,
-        playerMeta?.malId,
-        playerMeta?.videos?.firstOrNull {
-            it.season == activeSeasonNumber && it.episode == activeEpisodeNumber
-        }?.animeMalId,
+        parentMetaId,
+        parentMetaType,
+        isAnimeContent,
+        animeEpisodeMapping,
     ) {
         val seasonNumber = activeSeasonNumber
         val episodeNumber = activeEpisodeNumber
         activeEpisodeClassification = null
-        val isAnime = parentMetaType.equals("anime", ignoreCase = true) ||
-            playerMeta?.type.equals("anime", ignoreCase = true) ||
-            playerMeta?.isAnimeCatalog() == true ||
-            playerMeta?.genres?.any { it.equals("Anime", ignoreCase = true) || it.contains("anime", ignoreCase = true) } == true ||
-            parentMetaId.startsWith("anilist:", ignoreCase = true) ||
-            parentMetaId.startsWith("mal:", ignoreCase = true) ||
-            parentMetaId.startsWith("kitsu:", ignoreCase = true)
-        if (!isAnime) return@LaunchedEffect
+        if (!isAnimeContent) return@LaunchedEffect
 
-        val episodeMeta = playerMeta?.videos?.firstOrNull {
-            it.season == seasonNumber && it.episode == episodeNumber
-        }
-        val absoluteEpisode = episodeMeta?.absoluteEpisodeNumber?.takeIf { it > 0 }
-            ?: playerMeta?.absoluteEpisodeNumber(seasonNumber, episodeNumber)
-        val lookup = com.nuvio.app.features.anime.resolveAnimeMalEpisodeLookup(
-            malId = playerMeta?.malId,
-            episodeMalId = episodeMeta?.animeMalId,
-            season = seasonNumber,
-            episode = episodeNumber,
-            absoluteEpisode = absoluteEpisode,
-        ) ?: return@LaunchedEffect
+        val lookup = animeEpisodeMapping.resolve(seasonNumber, episodeNumber) ?: return@LaunchedEffect
 
         activeEpisodeClassification = AnimeMetadataService.getEpisodeClassification(lookup.malId, lookup.episode)
     }
@@ -608,9 +622,17 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             else -> 0L
         }
         autoSkippedIntervalKeys += skipIntervals.autoSkipKeysCompletedBy(initialPlaybackPositionMs)
+        // The user jumped back (e.g. -10 s into the intro): don't auto-skip them forward again.
+        if (playbackSnapshot.positionMs + 2_000L < autoSkipLastPositionMs) {
+            skipIntervals
+                .filter { (it.startTime * 1000).toLong() < autoSkipLastPositionMs }
+                .forEach { autoSkippedIntervalKeys.add(it.autoSkipKey()) }
+        }
+        autoSkipLastPositionMs = playbackSnapshot.positionMs
         val positionSec = playbackSnapshot.positionMs / 1000.0
         val current = skipIntervals.firstOrNull { interval ->
-            positionSec >= interval.startTime && positionSec < interval.endTime
+            interval.fitsPlaybackDuration(playbackSnapshot.durationMs) &&
+                positionSec >= interval.startTime && positionSec < interval.endTime
         }
         if (current != activeSkipInterval) {
             activeSkipInterval = current
@@ -622,13 +644,15 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
             val controller = playerController
             if (
                 initialLoadCompleted &&
-                !playbackSnapshot.isLoading &&
+                // Not gated on isLoading: 4K streams rebuffer often and the skip never fired.
+                playbackSnapshot.durationMs > 0L &&
                 controller != null &&
                 segmentType != null &&
                 segmentType in playerSettingsUiState.autoSkipSegmentTypes &&
                 intervalKey !in autoSkippedIntervalKeys
             ) {
                 val seekPositionMs = (current.endTime * 1000).toLong()
+                    .coerceAtMost(playbackSnapshot.durationMs - 1L)
                 if (!controller.trySeekTo(seekPositionMs)) return@LaunchedEffect
                 autoSkippedIntervalKeys.add(intervalKey)
                 scheduleProgressSyncAfterSeek()
@@ -715,6 +739,7 @@ private fun PlayerScreenRuntime.BindPlayerMetadataAndSkipEffects() {
                 currentSeason = curSeason,
                 currentEpisode = curEpisode,
                 metaVideos = playerMetaVideos,
+                fallbackTitle = title,
             )
         }
     }
@@ -846,6 +871,7 @@ internal fun PlayerScreenRuntime.tryRefreshCredentialedSourceAfterError(message:
                 videoId = currentVideoId,
                 season = season,
                 episode = episode,
+                title = title,
                 forceRefresh = true,
             )
 
@@ -895,7 +921,7 @@ internal fun PlayerScreenRuntime.tryRefreshCredentialedSourceAfterError(message:
             activeStreamType = stream.streamType
             activeStreamTitle = stream.streamLabel
             activeStreamSubtitle = stream.streamSubtitle
-            activeProviderName = stream.addonName
+            activeProviderName = stream.playbackProviderName
             activeProviderAddonId = stream.addonId
             currentStreamBingeGroup = stream.behaviorHints.bingeGroup
             activeInitialPositionMs = savedPositionMs

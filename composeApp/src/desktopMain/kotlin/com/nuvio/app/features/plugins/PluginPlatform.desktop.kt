@@ -4,42 +4,33 @@ import com.nuvio.app.core.storage.DesktopStorage
 import java.util.Locale
 
 internal object PluginStorage {
-    private const val pluginsStateKey = "plugins_state"
-    private val store = DesktopStorage.store("morrow_plugins")
+    private val store by lazy { DesktopPluginDataStore(DesktopStorage.rootDir) }
 
-    fun loadState(profileId: Int): String? =
-        store.getString("${pluginsStateKey}_$profileId")
+    fun loadState(profileId: Int): String? = store.loadState(profileId)
 
     fun saveState(profileId: Int, payload: String) {
-        store.putString("${pluginsStateKey}_$profileId", payload)
+        store.saveState(profileId, payload)
     }
 
     fun hasScraperCode(profileId: Int, scraperId: String): Boolean =
-        store.contains(scraperCodeKey(profileId, scraperId))
+        store.hasScraperCode(profileId, scraperId)
 
     fun loadScraperCode(profileId: Int, scraperId: String): String? =
-        store.getString(scraperCodeKey(profileId, scraperId))
+        store.loadScraperCode(profileId, scraperId)
 
     fun saveScraperCode(
         profileId: Int,
         scraperId: String,
         code: String,
         overwrite: Boolean,
-    ): Boolean {
-        val key = scraperCodeKey(profileId, scraperId)
-        if (!overwrite && store.contains(key)) return true
-        return runCatching { store.putString(key, code) }.isSuccess
-    }
+    ): Boolean = store.saveScraperCode(profileId, scraperId, code, overwrite)
 
     fun loadScraperSettings(scraperId: String): String? =
-        store.getString("settings_${scraperId}")
+        store.loadScraperSettings(scraperId)
 
     fun saveScraperSettings(scraperId: String, payload: String) {
-        store.putString("settings_${scraperId}", payload)
+        store.saveScraperSettings(scraperId, payload)
     }
-
-    private fun scraperCodeKey(profileId: Int, scraperId: String): String =
-        "scraper_code_${profileId}_${pluginDigestHex("SHA256", scraperId)}"
 }
 
 internal fun currentPluginPlatform(): String = "desktop"

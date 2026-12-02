@@ -20,6 +20,39 @@ internal fun StreamItem.audioGroup(): StreamAudioGroup {
     }
 }
 
+private val hindiLanguageSeparators = Regex("[,;|/\\s()\\[\\]{}]+")
+
+private val preferredLanguageCodes = setOf("en", "eng", "english", "hi", "hin", "hindi", "und", "mul", "multi", "original", "orig", "vo")
+private val preferredLanguageText = Regex("\\b(?:english|hindi|original|multi(?:[ -]?audio)?|dual[ -]?audio)\\b|\\[(?:EN|HI)\\]", RegexOption.IGNORE_CASE)
+
+/** True when a provider declares only languages other than English/Hindi (e.g. Korean, French). */
+internal fun StreamItem.isOtherLanguageStream(): Boolean {
+    val codes = declaredAudioLanguage
+        ?.split(hindiLanguageSeparators)
+        ?.map { it.substringBefore('-').substringBefore('_').lowercase() }
+        ?.filter { it.isNotBlank() }
+        .orEmpty()
+    if (codes.isEmpty() || codes.any { it in preferredLanguageCodes }) return false
+    val text = listOfNotNull(name, title, description).joinToString(" ")
+    return !preferredLanguageText.containsMatchIn(text)
+}
+
+/** Prefix Hindi only when the provider declares a Hindi audio language. */
+internal fun StreamItem.displayStreamLabel(): String {
+    val declaredHindi = declaredAudioLanguage
+        ?.split(hindiLanguageSeparators)
+        .orEmpty()
+        .any { token -> token.substringBefore('-').substringBefore('_').equals("hi", true) ||
+            token.substringBefore('-').substringBefore('_').equals("hin", true) ||
+            token.substringBefore('-').substringBefore('_').equals("hindi", true) }
+    // Providers sometimes already prefix "(Hindi)" (even twice); show it exactly once.
+    val base = streamLabel.trimStart().replace(repeatedHindiPrefix, "")
+    val alreadyTagged = base.length != streamLabel.trimStart().length
+    return if (declaredHindi || alreadyTagged) "(Hindi) $base" else streamLabel
+}
+
+private val repeatedHindiPrefix = Regex("^(?:\\(Hindi\\)\\s*)+", RegexOption.IGNORE_CASE)
+
 
 /** One visual provider section, even if profile sync contains duplicate instances. */
 internal fun List<AddonStreamGroup>.providerSections(
@@ -30,39 +63,116 @@ internal fun List<AddonStreamGroup>.providerSections(
             addonName = providerDisplayName(groups.first().addonName),
             addonId = "provider-name:$name",
             streams = groups.flatMap { it.streams }.distinctBy {
-                listOf(it.playableDirectUrl, it.infoHash, it.fileIdx, it.streamLabel,
-                    it.behaviorHints.proxyHeaders?.request)
+                // Ignore only the repository wrapper. Different external players,
+                // subtitles, headers or source metadata remain selectable.
+                it.copy(
+                    addonName = "",
+                    addonId = "",
+                    addonLogo = null,
+                    sameLinkAlsoOn = emptyList(),
+                    sameTorrentAlsoOn = emptyList(),
+                )
             }.sortedForGroupedDisplay(),
             isLoading = groups.any { it.isLoading },
             error = groups.firstNotNullOfOrNull { it.error },
             sourceCategories = groups.flatMap { it.sourceCategories }.toSet(),
         )
     }.let { sections -> markExactCrossProviderLinks(sections, allGroupsForLinkDetection) }
-        .sortedBy { it.addonName.lowercase() }
+        .sortedWith(
+            compareBy<AddonStreamGroup>(
+                // Providers that only return Korean/other-language streams go below English/Hindi ones.
+                { group -> group.streams.isNotEmpty() && group.streams.all { it.isOtherLanguageStream() } },
+                { it.addonName.lowercase() },
+            ),
+        )
 
-/** Keep provider attribution intact while identifying the same media URL with rotated auth tokens. */
+/** Keep the user's preferred anime sources at the front of both chips and results. */
+internal fun List<AddonStreamGroup>.sortedForProviderView(selectedFilter: String?): List<AddonStreamGroup> =
+    sortedWith(compareBy<AddonStreamGroup> { group ->
+        if (selectedFilter != "category:anime" || !group.matchesSourceCategory("anime")) {
+            2
+        } else {
+            when (providerDisplayName(group.addonName).substringBefore(" · ").trim().lowercase()) {
+                "animesalt", "animesalt hindi dub" -> 0
+                "hianime" -> 1
+                else -> 2
+            }
+        }
+    }.thenBy { providerDisplayName(it.addonName).lowercase() })
+
+internal enum class StreamListStatus { Loading, Empty, Results }
+
+/** Other categories can still be fetching after this filter has finished. */
+internal fun StreamsUiState.streamListStatus(): StreamListStatus {
+    val selectedGroups = filteredGroups
+    return when {
+        selectedGroups.any { it.streams.isNotEmpty() || it.isLoading } -> StreamListStatus.Results
+        groups.isEmpty() && isAnyLoading -> StreamListStatus.Loading
+        else -> StreamListStatus.Empty
+    }
+}
+
+/** Keep provider attribution intact while identifying a shared media path. */
 private fun markExactCrossProviderLinks(
     groups: List<AddonStreamGroup>,
     allGroupsForLinkDetection: List<AddonStreamGroup>,
 ): List<AddonStreamGroup> {
-    val providersByUrl = allGroupsForLinkDetection.flatMap { group ->
+    data class MediaOrigin(val provider: String, val server: String)
+
+    val providersByMediaPath = allGroupsForLinkDetection.flatMap { group ->
         group.streams.mapNotNull { stream ->
-            stream.duplicateMediaUrlKey()?.let { it to providerDisplayName(group.addonName) }
+            stream.duplicateMediaUrlKey()?.let {
+                it to MediaOrigin(
+                    provider = providerDisplayName(stream.playbackProviderName),
+                    server = stream.streamLabel,
+                )
+            }
+        }
+    }.groupBy({ it.first }, { it.second })
+        .mapValues { (_, origins) ->
+            origins.distinctBy { "${it.provider.lowercase()}|${it.server.lowercase()}" }
+        }
+    val providersByTorrent = allGroupsForLinkDetection.flatMap { group ->
+        group.streams.mapNotNull { stream ->
+            stream.duplicateTorrentKey()?.let { it to providerDisplayName(stream.playbackProviderName) }
         }
     }.groupBy({ it.first }, { it.second })
         .mapValues { (_, names) -> names.distinctBy(String::lowercase) }
 
     return groups.map { group ->
         group.copy(streams = group.streams.map { stream ->
-            val otherProviders = stream.duplicateMediaUrlKey()
-                ?.let(providersByUrl::get)
+            val sourceProviderName = providerDisplayName(stream.playbackProviderName)
+            val otherOrigins = stream.duplicateMediaUrlKey()
+                ?.let(providersByMediaPath::get)
                 .orEmpty()
-                .filterNot { it.equals(group.addonName, ignoreCase = true) }
+                .filterNot {
+                    it.provider.equals(sourceProviderName, ignoreCase = true) &&
+                        it.server.equals(stream.streamLabel, ignoreCase = true)
+                }
+                .map { origin ->
+                    if (origin.provider.equals(sourceProviderName, ignoreCase = true)) {
+                        "${origin.provider} · ${origin.server}"
+                    } else {
+                        origin.provider
+                    }
+                }
                 .distinctBy(String::lowercase)
-            stream.copy(sameLinkAlsoOn = otherProviders)
+            val otherTorrentProviders = stream.duplicateTorrentKey()
+                ?.let(providersByTorrent::get)
+                .orEmpty()
+                .filterNot { it.equals(sourceProviderName, ignoreCase = true) }
+                .distinctBy(String::lowercase)
+            stream.copy(
+                sameLinkAlsoOn = otherOrigins,
+                sameTorrentAlsoOn = otherTorrentProviders,
+            )
         })
     }
 }
+
+/** The info hash identifies the same torrent release, not necessarily the same selected file. */
+private fun StreamItem.duplicateTorrentKey(): String? =
+    p2pInfoHash?.trim()?.lowercase()?.takeIf(String::isNotBlank)
 
 private val signedUrlAuthQueryKeys = setOf(
     "token", "access_token", "auth", "auth_key", "authorization", "signature", "sig",

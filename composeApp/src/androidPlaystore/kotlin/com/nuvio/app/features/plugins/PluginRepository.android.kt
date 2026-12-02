@@ -39,6 +39,8 @@ actual object PluginRepository {
 
     actual fun getEnabledScrapersForType(type: String): List<PluginScraper> = emptyList()
 
+    actual fun getEnabledScrapersForAnime(isSeries: Boolean): List<PluginScraper> = emptyList()
+
     actual suspend fun testScraper(scraperId: String): Result<List<PluginRuntimeResult>> =
         Result.failure(UnsupportedOperationException(getString(Res.string.plugins_error_unavailable_build)))
 
@@ -51,6 +53,10 @@ actual object PluginRepository {
         animeEpisodeNumber: Int?,
         animeTitle: String?,
         animeSeasonEpisodeNumber: Int?,
+        animeMalId: Int?,
+        animeEpisodeMalId: Int?,
+        animeEntryEpisodeNumber: Int?,
+        animeTitleAliases: List<String>,
     ): Result<List<PluginRuntimeResult>> =
         Result.failure(UnsupportedOperationException(getString(Res.string.plugins_error_unavailable_build)))
 }

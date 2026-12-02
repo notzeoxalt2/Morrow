@@ -6,6 +6,7 @@ import com.nuvio.app.features.addons.ManagedAddon
 import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.collection.Collection
 import com.nuvio.app.features.collection.CollectionRepository
+import com.nuvio.app.features.settings.ThemeSettingsRepository
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -156,17 +157,23 @@ object HomeCatalogSettingsRepository {
         _uiState.value = HomeCatalogSettingsUiState()
     }
 
-    suspend fun syncCatalogs(addons: List<ManagedAddon>) = withContext(Dispatchers.Default) {
-        syncMutex.withLock {
-            syncCatalogsInternal(addons)
+    suspend fun syncCatalogs(addons: List<ManagedAddon>): List<HomeCatalogDefinition> {
+        // Locale.current is backed by the platform locale. Read it on the caller
+        // context before switching dispatchers so app-locale changes are not lost
+        // while rebuilding localized catalog labels in the background.
+        val localeTag = currentCatalogLocaleKey()
+        return withContext(Dispatchers.Default) {
+            syncMutex.withLock {
+                syncCatalogsInternal(addons, localeTag)
+            }
         }
     }
 
-    private fun syncCatalogsInternal(addons: List<ManagedAddon>) {
+    private fun syncCatalogsInternal(addons: List<ManagedAddon>, localeTag: String): List<HomeCatalogDefinition> {
         ensureLoaded()
         val collections = CollectionRepository.collections.value
-        val syncInput = Triple(addons, collections, Locale.current.toLanguageTag())
-        if (lastCatalogSync == syncInput) return
+        val syncInput = Triple(addons, collections, localeTag)
+        if (lastCatalogSync == syncInput) return definitions
         definitions = buildHomeCatalogDefinitions(addons)
         collectionDefinitions = buildCollectionDefinitions(collections)
         lastCatalogSync = syncInput
@@ -175,29 +182,34 @@ object HomeCatalogSettingsRepository {
         }
         if (definitions.isEmpty() && collectionDefinitions.isEmpty()) {
             publish()
-            return
+            return definitions
         }
         normalizePreferences()
         enforcePinnedCollectionsAtTop()
         publish()
         persist()
+        return definitions
     }
 
     suspend fun syncCollections(
         collections: List<Collection>,
         addons: List<ManagedAddon> = AddonRepository.uiState.value.addons.enabledAddons(),
-    ) = withContext(Dispatchers.Default) {
-        syncMutex.withLock {
-            syncCollectionsInternal(collections = collections, addons = addons)
+    ) {
+        val localeTag = currentCatalogLocaleKey()
+        withContext(Dispatchers.Default) {
+            syncMutex.withLock {
+                syncCollectionsInternal(collections = collections, addons = addons, localeTag = localeTag)
+            }
         }
     }
 
     private fun syncCollectionsInternal(
         collections: List<Collection>,
         addons: List<ManagedAddon>,
+        localeTag: String,
     ) {
         ensureLoaded()
-        val syncInput = collections to Locale.current.toLanguageTag()
+        val syncInput = collections to localeTag
         if (lastCollectionSync == syncInput) return
         if (definitions.isEmpty()) definitions = buildHomeCatalogDefinitions(addons)
         collectionDefinitions = buildCollectionDefinitions(collections)
@@ -211,6 +223,9 @@ object HomeCatalogSettingsRepository {
         persist()
         HomeRepository.applyCurrentSettings()
     }
+
+    internal fun currentCatalogLocaleKey(): String =
+        "${ThemeSettingsRepository.selectedAppLanguage.value.code}:${Locale.current.toLanguageTag()}"
 
     internal fun snapshot(): HomeCatalogSettingsSnapshot {
         ensureLoaded()

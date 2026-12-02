@@ -2,9 +2,16 @@ package com.nuvio.app.features.player
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,14 +23,17 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContent
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.rounded.Build
@@ -36,13 +46,19 @@ import androidx.compose.material.icons.rounded.Tune
 import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +67,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -66,8 +81,12 @@ import com.nuvio.app.core.ui.appIconPainter
 import com.nuvio.app.core.ui.gradientMask
 import com.nuvio.app.core.ui.nuvioTypeScale
 import com.nuvio.app.isDesktop
+import com.nuvio.app.isIos
+import com.nuvio.app.isTv
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
+import org.jetbrains.compose.resources.painterResource
+import com.nuvio.app.core.ui.tvFocusOutline
 
 @Composable
 internal fun PlayerControlsShell(
@@ -78,6 +97,7 @@ internal fun PlayerControlsShell(
     episodeNumber: Int?,
     episodeTitle: String?,
     episodeClassificationLabel: String = "",
+    episodeClassificationIsFiller: Boolean = false,
     playbackSnapshot: PlayerPlaybackSnapshot,
     displayedPositionMs: Long,
     metrics: PlayerLayoutMetrics,
@@ -92,12 +112,12 @@ internal fun PlayerControlsShell(
     onResizeModeClick: () -> Unit,
     onSpeedClick: () -> Unit,
     onSubtitleClick: () -> Unit,
-    onAudioClick: () -> Unit,
     videoQuality: VideoQuality = VideoQuality.Max,
     onQualityClick: (() -> Unit)? = null,
     onVideoSettingsClick: (() -> Unit)? = null,
     onSourcesClick: (() -> Unit)? = null,
     onEpisodesClick: (() -> Unit)? = null,
+    onNextEpisodeClick: (() -> Unit)? = null,
     onOpenInExternalPlayer: (() -> Unit)? = null,
     onSubmitIntroClick: (() -> Unit)? = null,
     parentalWarnings: List<ParentalWarning> = emptyList(),
@@ -108,7 +128,44 @@ internal fun PlayerControlsShell(
     horizontalSafePadding: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
 ) {
+    if (isTv) {
+        // TV app: Netflix TV player chrome (title bottom-left, scrub bar, round buttons).
+        NetflixTvPlayerControls(
+            title = title,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            episodeTitle = episodeTitle,
+            playbackSnapshot = playbackSnapshot,
+            displayedPositionMs = displayedPositionMs,
+            visible = showPlaybackControls,
+            onBack = onBack,
+            onTogglePlayback = onTogglePlayback,
+            onSeekBack = onSeekBack,
+            onSeekForward = onSeekForward,
+            onResizeModeClick = onResizeModeClick,
+            onSpeedClick = onSpeedClick,
+            onSubtitleClick = onSubtitleClick,
+            onQualityClick = onQualityClick,
+            onSourcesClick = onSourcesClick,
+            onEpisodesClick = onEpisodesClick,
+            onNextEpisodeClick = onNextEpisodeClick,
+            modifier = modifier,
+        )
+        if (showParentalGuide) {
+            ParentalGuideOverlay(
+                warnings = parentalWarnings,
+                isVisible = true,
+                onAnimationComplete = onParentalGuideAnimationComplete,
+                contentPadding = PaddingValues(horizontal = 64.dp, vertical = 72.dp),
+            )
+        }
+        return
+    }
     Box(modifier = modifier.fillMaxSize()) {
+        if (!isDesktop && showPlaybackControls) {
+            // Netflix dims the whole picture while controls are up.
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -144,35 +201,68 @@ internal fun PlayerControlsShell(
                 .fillMaxSize()
                 .padding(horizontal = horizontalSafePadding),
         ) {
-            PlayerHeader(
-                title = title,
-                streamTitle = streamTitle,
-                providerName = providerName,
-                seasonNumber = seasonNumber,
-                episodeNumber = episodeNumber,
-                episodeTitle = episodeTitle,
-                episodeClassificationLabel = episodeClassificationLabel,
-                metrics = metrics,
-                isLocked = isLocked,
-                showActions = showPlaybackControls,
-                onSubmitIntroClick = onSubmitIntroClick,
-                parentalWarnings = parentalWarnings,
-                showParentalGuide = showParentalGuide,
-                onParentalGuideAnimationComplete = onParentalGuideAnimationComplete,
-                onLockToggle = onLockToggle,
-                onVideoSettingsClick = onVideoSettingsClick,
-                onOpenInExternalPlayer = onOpenInExternalPlayer,
-                onBack = onBack,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeContent.only(WindowInsetsSides.Top))
-                    .padding(
-                        start = metrics.horizontalPadding,
-                        end = metrics.horizontalPadding,
-                        top = metrics.verticalPadding / 4,
-                    ),
-            )
+            if (isDesktop) {
+                DesktopPlayerTopBar(
+                    isVisible = showPlaybackControls || showParentalGuide,
+                    isLocked = isLocked,
+                    metrics = metrics,
+                    onBack = onBack,
+                    onLockToggle = onLockToggle,
+                    onVideoSettingsClick = null,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.safeContent.only(WindowInsetsSides.Top))
+                        .padding(
+                            start = metrics.horizontalPadding,
+                            end = metrics.horizontalPadding,
+                            top = metrics.verticalPadding / 4,
+                        ),
+                )
+            } else {
+                PlayerHeader(
+                    title = title,
+                    streamTitle = streamTitle,
+                    providerName = providerName,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber,
+                    episodeTitle = episodeTitle,
+                    episodeClassificationLabel = episodeClassificationLabel,
+                    episodeClassificationIsFiller = episodeClassificationIsFiller,
+                    metrics = metrics,
+                    isLocked = isLocked,
+                    showActions = showPlaybackControls,
+                    onSubmitIntroClick = onSubmitIntroClick,
+                    parentalWarnings = parentalWarnings,
+                    showParentalGuide = showParentalGuide,
+                    onParentalGuideAnimationComplete = onParentalGuideAnimationComplete,
+                    onLockToggle = onLockToggle,
+                    onVideoSettingsClick = onVideoSettingsClick,
+                    onOpenInExternalPlayer = onOpenInExternalPlayer,
+                    onResizeModeClick = onResizeModeClick,
+                    onQualityClick = onQualityClick,
+                    onBack = onBack,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.safeContent.only(WindowInsetsSides.Top))
+                        .padding(
+                            start = metrics.horizontalPadding,
+                            end = metrics.horizontalPadding,
+                            top = metrics.verticalPadding / 4,
+                        ),
+                )
+            }
+
+            if (isDesktop && showParentalGuide) {
+                ParentalGuideOverlay(
+                    warnings = parentalWarnings,
+                    isVisible = true,
+                    onAnimationComplete = onParentalGuideAnimationComplete,
+                    contentPadding = PaddingValues(horizontal = metrics.horizontalPadding, vertical = 72.dp),
+                    modifier = Modifier.align(Alignment.TopStart),
+                )
+            }
 
             if (showPlaybackControls) {
                 CenterControls(
@@ -188,29 +278,364 @@ internal fun PlayerControlsShell(
             }
 
             if (showPlaybackControls) {
-                ProgressControls(
-                    playbackSnapshot = playbackSnapshot,
-                    displayedPositionMs = displayedPositionMs,
-                    metrics = metrics,
-                    resizeMode = resizeMode,
-                    onScrubChange = onScrubChange,
-                    onScrubFinished = onScrubFinished,
-                    onResizeModeClick = onResizeModeClick,
-                    onSpeedClick = onSpeedClick,
-                    onSubtitleClick = onSubtitleClick,
-                    onAudioClick = onAudioClick,
-                    videoQuality = videoQuality,
-                    onQualityClick = onQualityClick,
-                    onSourcesClick = onSourcesClick,
-                    onEpisodesClick = onEpisodesClick,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = metrics.horizontalPadding)
-                        .padding(bottom = metrics.sliderBottomOffset),
-                )
+                if (isDesktop) {
+                    DesktopPlayerFooter(
+                        title = title,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber,
+                        episodeTitle = episodeTitle,
+                        episodeClassificationLabel = episodeClassificationLabel,
+                        episodeClassificationIsFiller = episodeClassificationIsFiller,
+                        playbackSnapshot = playbackSnapshot,
+                        displayedPositionMs = displayedPositionMs,
+                        metrics = metrics,
+                        resizeMode = resizeMode,
+                        onScrubChange = onScrubChange,
+                        onScrubFinished = onScrubFinished,
+                        onTogglePlayback = onTogglePlayback,
+                        onSeekBack = onSeekBack,
+                        onSeekForward = onSeekForward,
+                        onResizeModeClick = onResizeModeClick,
+                        onSpeedClick = onSpeedClick,
+                        onSubtitleClick = onSubtitleClick,
+                        videoQuality = videoQuality,
+                        onQualityClick = onQualityClick,
+                        onSourcesClick = onSourcesClick,
+                        onEpisodesClick = onEpisodesClick,
+                        onNextEpisodeClick = onNextEpisodeClick,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = metrics.horizontalPadding)
+                            .padding(bottom = metrics.sliderBottomOffset),
+                    )
+                } else {
+                    ProgressControls(
+                        title = title,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber,
+                        episodeTitle = episodeTitle,
+                        playbackSnapshot = playbackSnapshot,
+                        displayedPositionMs = displayedPositionMs,
+                        metrics = metrics,
+                        resizeMode = resizeMode,
+                        onScrubChange = onScrubChange,
+                        onScrubFinished = onScrubFinished,
+                        onResizeModeClick = onResizeModeClick,
+                        onSpeedClick = onSpeedClick,
+                        onSubtitleClick = onSubtitleClick,
+                        videoQuality = videoQuality,
+                        onQualityClick = onQualityClick,
+                        onSourcesClick = onSourcesClick,
+                        onEpisodesClick = onEpisodesClick,
+                        onNextEpisodeClick = onNextEpisodeClick,
+                        onLockToggle = if (isTv) null else onLockToggle,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = metrics.horizontalPadding)
+                            .padding(bottom = metrics.sliderBottomOffset),
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun DesktopPlayerTopBar(
+    isVisible: Boolean,
+    isLocked: Boolean,
+    metrics: PlayerLayoutMetrics,
+    onBack: () -> Unit,
+    onLockToggle: () -> Unit,
+    onVideoSettingsClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = isVisible,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(180)),
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NuvioBackButton(
+                onClick = onBack,
+                containerColor = Color.Black.copy(alpha = 0.24f),
+                contentColor = Color.White,
+                buttonSize = 44.dp,
+                iconSize = metrics.headerIconSize,
+                contentDescription = stringResource(Res.string.compose_player_close),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isLocked) {
+                    PlayerHeaderIconButton(
+                        icon = Icons.Rounded.LockOpen,
+                        contentDescription = stringResource(Res.string.compose_player_unlock_controls),
+                        buttonSize = 44.dp,
+                        iconSize = metrics.headerIconSize,
+                        onClick = onLockToggle,
+                    )
+                }
+                if (onVideoSettingsClick != null) {
+                    PlayerHeaderIconButton(
+                        icon = Icons.Rounded.Build,
+                        contentDescription = stringResource(Res.string.player_action_video_settings),
+                        buttonSize = 44.dp,
+                        iconSize = metrics.headerIconSize,
+                        onClick = onVideoSettingsClick,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopPlayerFooter(
+    title: String,
+    seasonNumber: Int?,
+    episodeNumber: Int?,
+    episodeTitle: String?,
+    episodeClassificationLabel: String,
+    episodeClassificationIsFiller: Boolean,
+    playbackSnapshot: PlayerPlaybackSnapshot,
+    displayedPositionMs: Long,
+    metrics: PlayerLayoutMetrics,
+    resizeMode: PlayerResizeMode,
+    onScrubChange: (Long) -> Unit,
+    onScrubFinished: (Long) -> Unit,
+    onTogglePlayback: () -> Unit,
+    onSeekBack: () -> Unit,
+    onSeekForward: () -> Unit,
+    onResizeModeClick: () -> Unit,
+    onSpeedClick: () -> Unit,
+    onSubtitleClick: () -> Unit,
+    videoQuality: VideoQuality,
+    onQualityClick: (() -> Unit)?,
+    onSourcesClick: (() -> Unit)?,
+    onEpisodesClick: (() -> Unit)?,
+    onNextEpisodeClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PlayerSeekBar(
+                durationMs = playbackSnapshot.durationMs,
+                displayedPositionMs = displayedPositionMs,
+                metrics = metrics,
+                onScrubChange = onScrubChange,
+                onScrubFinished = onScrubFinished,
+                showTimeLabels = false,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "${formatPlaybackTime(displayedPositionMs)} / ${formatPlaybackTime(playbackSnapshot.durationMs)}",
+                style = MaterialTheme.nuvioTypeScale.labelSm.copy(
+                    fontSize = metrics.timeSize,
+                    lineHeight = metrics.timeSize * 1.2f,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = Color.White.copy(alpha = 0.96f),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(start = 12.dp, end = 2.dp),
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DesktopPlayerIconButton(
+                    painter = appIconPainter(if (playbackSnapshot.isPlaying) AppIconResource.PlayerPause else AppIconResource.PlayerPlay),
+                    label = if (playbackSnapshot.isPlaying) stringResource(Res.string.compose_action_pause)
+                    else stringResource(Res.string.detail_btn_play),
+                    isBusy = playbackSnapshot.isLoading,
+                    onClick = onTogglePlayback,
+                )
+                DesktopPlayerIconButton(
+                    icon = Icons.Rounded.Replay10,
+                    label = stringResource(Res.string.compose_player_seek_back_10),
+                    onClick = onSeekBack,
+                )
+                DesktopPlayerIconButton(
+                    icon = Icons.Rounded.Forward10,
+                    label = stringResource(Res.string.compose_player_seek_forward_10),
+                    onClick = onSeekForward,
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1.45f).padding(horizontal = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.nuvioTypeScale.titleSm.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (seasonNumber != null && episodeNumber != null && !episodeTitle.isNullOrBlank()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(
+                                Res.string.compose_player_episode_title_format,
+                                seasonNumber,
+                                episodeNumber,
+                                episodeTitle,
+                            ),
+                            style = MaterialTheme.nuvioTypeScale.labelSm,
+                            color = Color.White.copy(alpha = 0.84f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (episodeClassificationLabel.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = if (episodeClassificationIsFiller) Color(0xFFFFD54F)
+                                else Color.White.copy(alpha = 0.16f),
+                            ) {
+                                Text(
+                                    text = episodeClassificationLabel,
+                                    style = MaterialTheme.nuvioTypeScale.labelSm.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (episodeClassificationIsFiller) Color(0xFF241B00) else Color.White,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DesktopPlayerIconButton(
+                    painter = appIconPainter(AppIconResource.PlayerAspectRatio),
+                    label = stringResource(resizeMode.labelRes),
+                    onClick = onResizeModeClick,
+                )
+                DesktopPlayerSpeedButton(
+                    label = formatPlaybackSpeedLabel(playbackSnapshot.playbackSpeed),
+                    onClick = onSpeedClick,
+                )
+                DesktopPlayerIconButton(
+                    painter = appIconPainter(AppIconResource.PlayerSubtitles),
+                    label = "${stringResource(Res.string.compose_player_audio)} & ${stringResource(Res.string.compose_player_subtitles)}",
+                    onClick = onSubtitleClick,
+                )
+                if (onQualityClick != null) {
+                    DesktopPlayerIconButton(
+                        icon = Icons.Rounded.Tune,
+                        label = "${stringResource(Res.string.player_action_video_settings)} · ${videoQuality.label}",
+                        onClick = onQualityClick,
+                    )
+                }
+                if (onSourcesClick != null) {
+                    DesktopPlayerIconButton(
+                        painter = appIconPainter(AppIconResource.PlayerSource),
+                        label = stringResource(Res.string.compose_player_sources),
+                        onClick = onSourcesClick,
+                    )
+                }
+                if (onEpisodesClick != null) {
+                    DesktopPlayerIconButton(
+                        painter = appIconPainter(AppIconResource.PlayerEpisodes),
+                        label = stringResource(Res.string.compose_player_episodes),
+                        onClick = onEpisodesClick,
+                    )
+                }
+                if (onNextEpisodeClick != null) {
+                    DesktopPlayerIconButton(
+                        icon = Icons.Filled.SkipNext,
+                        label = stringResource(Res.string.player_next_episode),
+                        onClick = onNextEpisodeClick,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopPlayerIconButton(
+    label: String,
+    onClick: () -> Unit,
+    icon: ImageVector? = null,
+    painter: Painter? = null,
+    isBusy: Boolean = false,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (isHovered) Color.White.copy(alpha = 0.15f) else Color.Transparent)
+            .hoverable(interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            isBusy -> NuvioLoadingIndicator(color = Color.White, modifier = Modifier.size(22.dp))
+            painter != null -> Icon(
+                painter = painter,
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(22.dp),
+            )
+            icon != null -> Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DesktopPlayerSpeedButton(label: String, onClick: () -> Unit) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (isHovered) Color.White.copy(alpha = 0.15f) else Color.Transparent)
+            .hoverable(interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.nuvioTypeScale.labelSm.copy(fontWeight = FontWeight.SemiBold),
+            color = Color.White,
+        )
     }
 }
 
@@ -223,6 +648,7 @@ private fun PlayerHeader(
     episodeNumber: Int?,
     episodeTitle: String?,
     episodeClassificationLabel: String,
+    episodeClassificationIsFiller: Boolean,
     metrics: PlayerLayoutMetrics,
     isLocked: Boolean,
     showActions: Boolean,
@@ -233,10 +659,14 @@ private fun PlayerHeader(
     onLockToggle: () -> Unit,
     onVideoSettingsClick: (() -> Unit)?,
     onOpenInExternalPlayer: (() -> Unit)?,
+    onResizeModeClick: (() -> Unit)? = null,
+    onQualityClick: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val typeScale = MaterialTheme.nuvioTypeScale
+    // Phones use the Netflix mobile top bar: back, centered title, small icons.
+    val netflixPhoneLayout = !isTv && !isDesktop
     val metadataAlpha by animateFloatAsState(
         targetValue = if (!showParentalGuide && showActions) 1f else 0f,
         animationSpec = tween(durationMillis = if (!showParentalGuide && showActions) 260 else 160),
@@ -248,10 +678,48 @@ private fun PlayerHeader(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top,
         ) {
+            // Netflix layout: back arrow on the far left, then the title.
+            if (showActions) {
+                NuvioBackButton(
+                    onClick = onBack,
+                    containerColor = Color.Transparent,
+                    contentColor = Color.White,
+                    buttonSize = metrics.headerIconSize + 16.dp,
+                    iconSize = metrics.headerIconSize + 4.dp,
+                    contentDescription = stringResource(Res.string.compose_player_close),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+            }
             Box(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(top = 6.dp),
+                contentAlignment = if (netflixPhoneLayout) Alignment.TopCenter else Alignment.TopStart,
             ) {
-                Column(
+                if (netflixPhoneLayout) {
+                    val episodeCode = if (seasonNumber != null && episodeNumber != null) {
+                        "S$seasonNumber:E$episodeNumber"
+                    } else {
+                        null
+                    }
+                    val line = buildString {
+                        append(title)
+                        if (episodeCode != null) {
+                            append(": ").append(episodeCode)
+                            if (!episodeTitle.isNullOrBlank()) append(" \u201C").append(episodeTitle).append("\u201D")
+                        }
+                    }
+                    Text(
+                        text = line,
+                        style = typeScale.titleMd.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                            .graphicsLayer { alpha = metadataAlpha },
+                    )
+                } else Column(
                     modifier = Modifier.graphicsLayer { alpha = metadataAlpha },
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -290,44 +758,19 @@ private fun PlayerHeader(
                             if (episodeClassificationLabel.isNotBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(5.dp),
-                                    color = Color.White.copy(alpha = 0.16f),
+                                    color = if (episodeClassificationIsFiller) Color(0xFFFFD54F)
+                                    else Color.White.copy(alpha = 0.16f),
                                 ) {
                                     Text(
                                         text = episodeClassificationLabel,
                                         style = typeScale.labelSm.copy(fontWeight = FontWeight.SemiBold),
-                                        color = Color.White,
+                                        color = if (episodeClassificationIsFiller) Color(0xFF241B00) else Color.White,
                                         maxLines = 1,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                     )
                                 }
                             }
                         }
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = streamTitle,
-                            style = typeScale.labelSm.copy(
-                                fontSize = metrics.metadataSize,
-                                lineHeight = metrics.metadataSize * 1.25f,
-                            ),
-                            color = Color.White.copy(alpha = 0.7f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = providerName,
-                            style = typeScale.labelSm.copy(
-                                fontSize = metrics.metadataSize,
-                                lineHeight = metrics.metadataSize * 1.25f,
-                                fontStyle = FontStyle.Italic,
-                            ),
-                            color = Color.White.copy(alpha = 0.7f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
                 ParentalGuideOverlay(
@@ -361,17 +804,39 @@ private fun PlayerHeader(
                             onClick = onOpenInExternalPlayer,
                         )
                     }
-                    PlayerHeaderIconButton(
-                        icon = if (isLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
-                        contentDescription = if (isLocked) {
-                            stringResource(Res.string.compose_player_unlock_controls)
-                        } else {
-                            stringResource(Res.string.compose_player_lock_controls)
-                        },
-                        buttonSize = metrics.headerIconSize + 16.dp,
-                        iconSize = metrics.headerIconSize,
-                        onClick = onLockToggle,
-                    )
+                    if (netflixPhoneLayout) {
+                        // Lock lives in the bottom row (Netflix); fit + quality are small top icons.
+                        if (onQualityClick != null) {
+                            PlayerHeaderIconButton(
+                                icon = Icons.Rounded.Tune,
+                                contentDescription = stringResource(Res.string.player_action_video_settings),
+                                buttonSize = metrics.headerIconSize + 16.dp,
+                                iconSize = metrics.headerIconSize,
+                                onClick = onQualityClick,
+                            )
+                        }
+                        if (onResizeModeClick != null) {
+                            PlayerHeaderPainterButton(
+                                painter = appIconPainter(AppIconResource.PlayerAspectRatio),
+                                contentDescription = "Fit",
+                                buttonSize = metrics.headerIconSize + 16.dp,
+                                iconSize = metrics.headerIconSize,
+                                onClick = onResizeModeClick,
+                            )
+                        }
+                    } else {
+                        PlayerHeaderIconButton(
+                            icon = if (isLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                            contentDescription = if (isLocked) {
+                                stringResource(Res.string.compose_player_unlock_controls)
+                            } else {
+                                stringResource(Res.string.compose_player_lock_controls)
+                            },
+                            buttonSize = metrics.headerIconSize + 16.dp,
+                            iconSize = metrics.headerIconSize,
+                            onClick = onLockToggle,
+                        )
+                    }
                     if (onVideoSettingsClick != null) {
                         PlayerHeaderIconButton(
                             icon = Icons.Rounded.Build,
@@ -381,17 +846,29 @@ private fun PlayerHeader(
                             onClick = onVideoSettingsClick,
                         )
                     }
-                    NuvioBackButton(
-                        onClick = onBack,
-                        containerColor = Color.Black.copy(alpha = 0.35f),
-                        contentColor = Color.White,
-                        buttonSize = metrics.headerIconSize + 16.dp,
-                        iconSize = metrics.headerIconSize,
-                        contentDescription = stringResource(Res.string.compose_player_close),
-                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlayerHeaderPainterButton(
+    painter: Painter,
+    contentDescription: String,
+    buttonSize: androidx.compose.ui.unit.Dp,
+    iconSize: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(buttonSize)
+            .clip(CircleShape)
+            .tvFocusOutline(buttonSize / 2, strokeWidth = 2.dp)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(painter = painter, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(iconSize))
     }
 }
 
@@ -407,7 +884,7 @@ internal fun PlayerHeaderIconButton(
         modifier = Modifier
             .size(buttonSize)
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.35f))
+            .tvFocusOutline(buttonSize / 2, strokeWidth = 2.dp)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -465,6 +942,7 @@ private fun SideControlButton(
     Box(
         modifier = Modifier
             .clip(CircleShape)
+            .tvFocusOutline(metrics.playIconSize / 2, strokeWidth = 2.dp)
             .clickable(onClick = onClick)
             .padding(metrics.sideButtonPadding),
         contentAlignment = Alignment.Center,
@@ -485,22 +963,24 @@ internal fun PlayPauseControlButton(
     metrics: PlayerLayoutMetrics,
     onClick: () -> Unit,
 ) {
-    val playPausePainter = appIconPainter(
-        if (isPlaying) AppIconResource.PlayerPause else AppIconResource.PlayerPlay,
-    )
+    val playPausePainter = if (isTv) {
+        painterResource(if (isPlaying) Res.drawable.morrow_tv_pause else Res.drawable.morrow_tv_play)
+    } else {
+        appIconPainter(if (isPlaying) AppIconResource.PlayerPause else AppIconResource.PlayerPlay)
+    }
 
+    // Netflix phones: the play/pause glyph is clearly larger than the +/-10 buttons.
+    val iconSize = if (!isTv && !isDesktop) metrics.playIconSize * 1.4f else metrics.playIconSize
     Box(
         modifier = Modifier
             .clip(CircleShape)
+            .tvFocusOutline(metrics.playIconSize / 2, strokeWidth = 2.dp)
             .clickable(onClick = onClick)
             .padding(metrics.playButtonPadding),
         contentAlignment = Alignment.Center,
     ) {
         if (isBuffering) {
-            NuvioLoadingIndicator(
-                color = Color.White,
-                modifier = Modifier.size(metrics.playIconSize),
-            )
+            com.nuvio.app.core.ui.NetflixSpinner(size = iconSize)
         } else {
             Icon(
                 painter = playPausePainter,
@@ -510,7 +990,7 @@ internal fun PlayPauseControlButton(
                     stringResource(Res.string.detail_btn_play)
                 },
                 tint = Color.White,
-                modifier = Modifier.size(metrics.playIconSize),
+                modifier = Modifier.size(iconSize),
             )
         }
     }
@@ -518,6 +998,10 @@ internal fun PlayPauseControlButton(
 
 @Composable
 private fun ProgressControls(
+    title: String,
+    seasonNumber: Int?,
+    episodeNumber: Int?,
+    episodeTitle: String?,
     playbackSnapshot: PlayerPlaybackSnapshot,
     displayedPositionMs: Long,
     metrics: PlayerLayoutMetrics,
@@ -527,83 +1011,104 @@ private fun ProgressControls(
     onResizeModeClick: () -> Unit,
     onSpeedClick: () -> Unit,
     onSubtitleClick: () -> Unit,
-    onAudioClick: () -> Unit,
     videoQuality: VideoQuality = VideoQuality.Max,
     onQualityClick: (() -> Unit)? = null,
+    onVideoSettingsClick: (() -> Unit)? = null,
     onSourcesClick: (() -> Unit)? = null,
     onEpisodesClick: (() -> Unit)? = null,
+    onNextEpisodeClick: (() -> Unit)? = null,
+    onLockToggle: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val aspectRatioPainter = appIconPainter(AppIconResource.PlayerAspectRatio)
     val subtitlesPainter = appIconPainter(AppIconResource.PlayerSubtitles)
-    val audioPainter = appIconPainter(AppIconResource.PlayerAudioFilled)
     val sourcePainter = appIconPainter(AppIconResource.PlayerSource)
     val episodesPainter = appIconPainter(AppIconResource.PlayerEpisodes)
 
     Column(modifier = modifier) {
-        PlayerSeekBar(
-            durationMs = playbackSnapshot.durationMs,
-            displayedPositionMs = displayedPositionMs,
-            metrics = metrics,
-            onScrubChange = onScrubChange,
-            onScrubFinished = onScrubFinished,
-        )
+        if (isTv) {
+            PlayerSeekBar(
+                durationMs = playbackSnapshot.durationMs,
+                displayedPositionMs = displayedPositionMs,
+                metrics = metrics,
+                onScrubChange = onScrubChange,
+                onScrubFinished = onScrubFinished,
+            )
+        } else {
+            PlayerTimeline(
+                title = title,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                episodeTitle = episodeTitle,
+                snapshot = playbackSnapshot,
+                displayedPositionMs = displayedPositionMs,
+                metrics = metrics,
+                onScrubChange = onScrubChange,
+                onScrubFinished = onScrubFinished,
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center,
         ) {
             Surface(
-                color = if (isDesktop) Color.Transparent else Color.Black.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(24.dp),
-                modifier = if (isDesktop) Modifier else Modifier.border(
-                    width = 1.dp,
-                    color = Color.White.copy(alpha = 0.2f),
-                    shape = RoundedCornerShape(24.dp),
-                ),
+                color = Color.Transparent,
+                modifier = Modifier.fillMaxWidth(),
             ) {
+                // Netflix mobile/TV: a plain row of icon + label buttons spread
+                // across the width under the timeline (no pill container).
                 Row(
-                    modifier = Modifier.padding(
-                        horizontal = if (isDesktop) 0.dp else 4.dp,
-                        vertical = if (isDesktop) 0.dp else 2.dp,
-                    ),
-                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PlayerActionPillButton(
-                        label = stringResource(resizeMode.labelRes),
-                        painter = aspectRatioPainter,
-                        onClick = onResizeModeClick,
-                    )
-                    PlayerActionPillButton(
-                        label = formatPlaybackSpeedLabel(playbackSnapshot.playbackSpeed),
-                        icon = Icons.Filled.Speed,
-                        onClick = onSpeedClick,
-                    )
-                    if (isDesktop) {
+                    if (isTv) {
                         PlayerActionPillButton(
-                            label = "${stringResource(Res.string.compose_player_audio)} & ${stringResource(Res.string.compose_player_subtitles)}",
-                            painter = subtitlesPainter,
-                            onClick = onSubtitleClick,
+                            label = stringResource(resizeMode.labelRes),
+                            painter = appIconPainter(AppIconResource.PlayerAspectRatio),
+                            onClick = onResizeModeClick,
+                        )
+                        PlayerActionPillButton(
+                            label = formatPlaybackSpeedLabel(playbackSnapshot.playbackSpeed),
+                            icon = Icons.Filled.Speed,
+                            onClick = onSpeedClick,
+                        )
+                        if (onQualityClick != null) {
+                            PlayerActionPillButton(
+                                label = videoQuality.label,
+                                icon = Icons.Rounded.Tune,
+                                onClick = onQualityClick,
+                            )
+                        }
+                    } else if (isIos && onVideoSettingsClick != null) {
+                        PlayerPlaybackSettingsMenu(
+                            resizeLabel = stringResource(resizeMode.labelRes),
+                            speedLabel = formatPlaybackSpeedLabel(playbackSnapshot.playbackSpeed),
+                            qualityLabel = videoQuality.label,
+                            onResizeModeClick = onResizeModeClick,
+                            onSpeedClick = onSpeedClick,
+                            onQualityClick = onQualityClick,
+                            onVideoSettingsClick = onVideoSettingsClick,
                         )
                     } else {
+                        // Netflix mobile bottom row: Speed (1x), Lock, Episodes, Audio & Subtitles, Next Ep.
                         PlayerActionPillButton(
-                            label = stringResource(Res.string.compose_player_subs),
-                            painter = subtitlesPainter,
-                            onClick = onSubtitleClick,
+                            label = "Speed (${formatPlaybackSpeedLabel(playbackSnapshot.playbackSpeed)})",
+                            icon = Icons.Filled.Speed,
+                            onClick = onSpeedClick,
                         )
-                        PlayerActionPillButton(
-                            label = stringResource(Res.string.compose_player_audio),
-                            painter = audioPainter,
-                            onClick = onAudioClick,
-                        )
+                        if (onLockToggle != null) {
+                            PlayerActionPillButton(
+                                label = "Lock",
+                                icon = Icons.Rounded.Lock,
+                                onClick = onLockToggle,
+                            )
+                        }
                     }
-                    if (onQualityClick != null) {
-                        PlayerActionPillButton(
-                            label = videoQuality.label,
-                            icon = Icons.Rounded.Tune,
-                            onClick = onQualityClick,
-                        )
-                    }
+                    PlayerActionPillButton(
+                        label = "${stringResource(Res.string.compose_player_audio)} & ${stringResource(Res.string.compose_player_subtitles)}",
+                        painter = subtitlesPainter,
+                        onClick = onSubtitleClick,
+                    )
                     if (onSourcesClick != null) {
                         PlayerActionPillButton(
                             label = stringResource(Res.string.compose_player_sources),
@@ -618,7 +1123,59 @@ private fun ProgressControls(
                             onClick = onEpisodesClick,
                         )
                     }
+                    if (onNextEpisodeClick != null) {
+                        PlayerActionPillButton(
+                            label = stringResource(Res.string.player_next_episode),
+                            painter = painterResource(Res.drawable.morrow_tv_skip_next),
+                            onClick = onNextEpisodeClick,
+                        )
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerPlaybackSettingsMenu(
+    resizeLabel: String,
+    speedLabel: String,
+    qualityLabel: String,
+    onResizeModeClick: () -> Unit,
+    onSpeedClick: () -> Unit,
+    onQualityClick: (() -> Unit)?,
+    onVideoSettingsClick: (() -> Unit)?,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        PlayerActionPillButton(
+            label = stringResource(Res.string.compose_nav_settings),
+            icon = Icons.Rounded.Build,
+            onClick = { expanded = true },
+        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(resizeLabel) },
+                onClick = { expanded = false; onResizeModeClick() },
+            )
+            DropdownMenuItem(
+                text = { Text("${stringResource(Res.string.compose_player_playback_speed)} · $speedLabel") },
+                onClick = { expanded = false; onSpeedClick() },
+            )
+            if (onQualityClick != null) {
+                DropdownMenuItem(
+                    text = { Text("${stringResource(Res.string.player_action_video_settings)} · $qualityLabel") },
+                    onClick = { expanded = false; onQualityClick() },
+                )
+            }
+            if (isIos && onVideoSettingsClick != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.player_video_settings_title)) },
+                    onClick = { expanded = false; onVideoSettingsClick() },
+                )
             }
         }
     }
@@ -631,34 +1188,59 @@ internal fun PlayerSeekBar(
     metrics: PlayerLayoutMetrics,
     onScrubChange: (Long) -> Unit,
     onScrubFinished: (Long) -> Unit,
+    showTimeLabels: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    var isScrubbing by remember(durationMs) { mutableStateOf(false) }
+    var scrubPositionMs by remember(durationMs) { mutableStateOf(displayedPositionMs) }
+    LaunchedEffect(displayedPositionMs, durationMs, isScrubbing) {
+        if (!isScrubbing) scrubPositionMs = displayedPositionMs
+    }
     val seekDurationMs = durationMs.coerceAtLeast(1L)
+    val sliderPositionMs = if (isScrubbing) scrubPositionMs else displayedPositionMs
     val seekDescription = stringResource(Res.string.player_seek_position)
-    Column(modifier = modifier) {
+    // Netflix layout: slider and "time left" on one row, red knob.
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Slider(
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .height(metrics.sliderTouchHeight)
-                .graphicsLayer(scaleY = metrics.sliderScaleY)
                 .semantics { contentDescription = seekDescription },
-            value = displayedPositionMs.coerceIn(0L, seekDurationMs).toFloat(),
-            onValueChange = { value -> onScrubChange(value.toLong()) },
-            onValueChangeFinished = { onScrubFinished(displayedPositionMs.coerceIn(0L, seekDurationMs)) },
+            value = sliderPositionMs.coerceIn(0L, seekDurationMs).toFloat(),
+            onValueChange = { value ->
+                val positionMs = value.toLong().coerceIn(0L, seekDurationMs)
+                isScrubbing = true
+                scrubPositionMs = positionMs
+                onScrubChange(positionMs)
+            },
+            onValueChangeFinished = {
+                val finalPositionMs = scrubPositionMs.coerceIn(0L, seekDurationMs)
+                onScrubFinished(finalPositionMs)
+                scrubPositionMs = finalPositionMs
+                isScrubbing = false
+            },
             enabled = durationMs > 0L,
             valueRange = 0f..seekDurationMs.toFloat(),
             track = { sliderState -> PlayerProgressTrack(sliderState) },
+            thumb = {
+                Box(
+                    modifier = Modifier
+                        .size(if (isScrubbing) 22.dp else 16.dp)
+                        .background(Color(0xFFE50914), CircleShape),
+                )
+            },
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp)
-                .padding(top = 4.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TimePill(text = formatPlaybackTime(displayedPositionMs), fontSize = metrics.timeSize)
-            TimePill(text = formatPlaybackTime(durationMs), fontSize = metrics.timeSize)
+        if (showTimeLabels) {
+            Text(
+                text = formatPlaybackTime((durationMs - sliderPositionMs).coerceAtLeast(0L)),
+                style = MaterialTheme.nuvioTypeScale.labelSm.copy(
+                    fontSize = metrics.timeSize,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = Color.White,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 14.dp, end = 4.dp),
+            )
         }
     }
 }
@@ -680,12 +1262,15 @@ private fun PlayerProgressTrack(sliderState: SliderState) {
     Box {
         SliderDefaults.Track(
             sliderState = sliderState,
-            colors = inactiveTrackColors,
-        )
-        SliderDefaults.Track(
-            sliderState = sliderState,
-            modifier = Modifier.gradientMask(palette.accentBrush()),
-            colors = activeTrackColors,
+            colors = SliderDefaults.colors(
+                activeTrackColor = Color(0xFFE50914),
+                inactiveTrackColor = Color(0xFF808080).copy(alpha = 0.75f),
+                disabledActiveTrackColor = Color(0xFFE50914),
+                disabledInactiveTrackColor = Color(0xFF808080).copy(alpha = 0.75f),
+            ),
+            modifier = Modifier.height(4.dp),
+            thumbTrackGapSize = 0.dp,
+            drawStopIndicator = null,
         )
     }
 }
@@ -748,10 +1333,17 @@ internal fun LockedPlayerOverlay(
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
+            // Netflix: "Screen Locked" headline with a quieter "tap to unlock" hint.
+            Text(
+                text = "Screen Locked",
+                style = MaterialTheme.nuvioTypeScale.titleMd.copy(fontWeight = FontWeight.Bold, fontSize = 18.sp),
+                color = Color.White,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = stringResource(Res.string.compose_player_tap_to_unlock),
-                style = MaterialTheme.nuvioTypeScale.bodyMd.copy(fontWeight = FontWeight.SemiBold),
-                color = Color.White.copy(alpha = 0.92f),
+                style = MaterialTheme.nuvioTypeScale.bodyMd,
+                color = Color.White.copy(alpha = 0.7f),
             )
         }
 
@@ -832,14 +1424,20 @@ private fun PlayerActionPillButton(
     icon: ImageVector? = null,
     painter: Painter? = null,
 ) {
-    val iconSize = if (isDesktop) 22.dp else 18.dp
+    val iconSize = when {
+        isTv -> 28.dp
+        isDesktop -> 22.dp
+        else -> 22.dp
+    }
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(22.dp))
+            .tvFocusOutline(22.dp, strokeWidth = 2.dp)
             .clickable(onClick = onClick)
+            .then(if (isTv) Modifier.heightIn(min = 56.dp) else Modifier)
             .padding(
                 horizontal = if (isDesktop) 10.dp else 12.dp,
-                vertical = if (isDesktop) 10.dp else 12.dp,
+                vertical = if (isTv) 14.dp else if (isDesktop) 10.dp else 12.dp,
             ),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -862,7 +1460,8 @@ private fun PlayerActionPillButton(
         Text(
             text = label,
             style = MaterialTheme.nuvioTypeScale.labelSm.copy(
-                fontSize = if (isDesktop) 14.sp else MaterialTheme.nuvioTypeScale.labelSm.fontSize,
+                fontSize = if (isDesktop) 14.sp else if (isTv) 18.sp else 15.sp,
+                fontWeight = FontWeight.Bold,
             ),
             color = Color.White,
             maxLines = 1,

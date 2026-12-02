@@ -38,6 +38,9 @@ actual object AddonStorage {
 
     private var preferences: SharedPreferences? = null
 
+    actual fun hasInstalledAddonUrls(profileId: Int): Boolean =
+        preferences?.contains("${addonUrlsKey}_$profileId") == true
+
     fun initialize(context: Context) {
         preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     }
@@ -107,6 +110,8 @@ internal object AddonHttpClientProvider {
 private fun buildAddonHttpClient(cache: Cache? = null): OkHttpClient =
     OkHttpClient.Builder()
         .dns(IPv4FirstDns())
+        // Default OkHttp allows 5 parallel calls per host; dozens of providers share TMDB/AniList.
+        .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 192; maxRequestsPerHost = 24 })
         .connectTimeout(60, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
@@ -194,6 +199,7 @@ private suspend fun executeTextRequest(
     url: String,
     headers: Map<String, String> = emptyMap(),
     body: String = "",
+    timeoutMillis: Long? = null,
 ): String = withContext(Dispatchers.IO) {
     val normalizedMethod = method.uppercase()
     val sanitizedHeaders = headers.withoutAcceptEncoding()
@@ -212,7 +218,12 @@ private suspend fun executeTextRequest(
         builder.method(normalizedMethod, null)
     }.build()
 
-    AddonHttpClientProvider.get().newCall(request).execute().use { response ->
+    val client = timeoutMillis?.takeIf { it > 0L }?.let { timeout ->
+        AddonHttpClientProvider.get().newBuilder()
+            .callTimeout(timeout, TimeUnit.MILLISECONDS)
+            .build()
+    } ?: AddonHttpClientProvider.get()
+    client.newCall(request).execute().use { response ->
         val payload = readResponseBody(response.body)
         if (!response.isSuccessful) {
             error(runBlocking { getString(Res.string.network_request_failed_http, response.code) })
@@ -224,11 +235,12 @@ private suspend fun executeTextRequest(
     }
 }
 
-actual suspend fun httpGetText(url: String): String =
+actual suspend fun httpGetText(url: String, timeoutMillis: Long?): String =
     executeTextRequest(
         method = "GET",
         url = url,
         headers = mapOf("Accept" to "application/json"),
+        timeoutMillis = timeoutMillis,
     )
 
 actual suspend fun httpPostJson(url: String, body: String): String =
@@ -245,11 +257,13 @@ actual suspend fun httpPostJson(url: String, body: String): String =
 actual suspend fun httpGetTextWithHeaders(
     url: String,
     headers: Map<String, String>,
+    timeoutMillis: Long?,
 ): String =
     executeTextRequest(
         method = "GET",
         url = url,
         headers = mapOf("Accept" to "application/json") + headers,
+        timeoutMillis = timeoutMillis,
     )
 
 actual suspend fun httpPostJsonWithHeaders(

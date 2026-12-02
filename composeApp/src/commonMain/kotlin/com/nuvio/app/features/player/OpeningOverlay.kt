@@ -118,9 +118,9 @@ internal fun OpeningOverlay(
         NuvioBackButton(
             onClick = onBack,
             modifier = Modifier
-                .align(Alignment.TopEnd)
+                .align(Alignment.TopStart)
                 .windowInsetsPadding(WindowInsets.safeContent.only(WindowInsetsSides.Top))
-                .padding(top = 20.dp, start = horizontalSafePadding, end = horizontalSafePadding + 20.dp),
+                .padding(top = 20.dp, start = horizontalSafePadding + 20.dp, end = horizontalSafePadding),
             containerColor = Color.Black.copy(alpha = 0.3f),
             contentColor = Color.White,
             buttonSize = 44.dp,
@@ -199,14 +199,16 @@ internal fun OpeningOverlay(
                                 },
                         )
                     } else {
-                        NuvioLoadingIndicator(
-                            color = Color(0xFFE50914),
-                            modifier = Modifier.size(54.dp),
-                        )
+                        com.nuvio.app.core.ui.NetflixSpinner(size = 64.dp)
                     }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     val showHorizontalProgress = progressActive && (logoUrl == null || logoLoadError)
+                    // Netflix: the red loading arc always spins under the title art.
+                    if (!progressActive && ((logoUrl != null && !logoLoadError) || !title.isNullOrBlank())) {
+                        Spacer(modifier = Modifier.height(28.dp))
+                        com.nuvio.app.core.ui.NetflixSpinner(size = 52.dp)
+                    }
                     Spacer(modifier = Modifier.height(16.dp))
                     Crossfade(
                         targetState = message?.takeIf { it.isNotBlank() },

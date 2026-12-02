@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -46,6 +47,7 @@ import com.nuvio.app.core.ui.FloatingNavigationItem
 import com.nuvio.app.core.ui.PlatformBackHandler
 import com.nuvio.app.core.ui.rememberNuvioNavBarScrollState
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
+import com.nuvio.app.features.home.HomeMediaFilter
 import com.nuvio.app.features.profiles.NuvioProfile
 import com.nuvio.app.features.profiles.ProfileSwitcherTab
 import com.nuvio.app.features.settings.DesktopNavigationLayout
@@ -61,6 +63,8 @@ import nuvio.composeapp.generated.resources.compose_nav_search
 import nuvio.composeapp.generated.resources.compose_nav_settings
 import nuvio.composeapp.generated.resources.sidebar_library
 import nuvio.composeapp.generated.resources.sidebar_search
+import nuvio.composeapp.generated.resources.desktop_nav_movies
+import nuvio.composeapp.generated.resources.desktop_nav_tv_shows
 import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun MainTabsDestination(
@@ -97,8 +101,11 @@ internal fun MainTabsDestination(
             !useNativeBottomTabs &&
             desktopNavigationLayout == DesktopNavigationLayout.Sidebar
         val useDesktopTopBar = isDesktop && !useNativeBottomTabs && !useDesktopSidebar
-        val useFloatingTopBar = !isDesktop && isTabletLayout && !useNativeBottomTabs
-        val topChromePadding = if (useFloatingTopBar || useDesktopTopBar) {
+        // TV: Netflix TV-style left sidebar instead of the desktop top bar.
+        val useTvSidebar = isTv && !useNativeBottomTabs
+        val useTvTopBar = false
+        val useFloatingTopBar = !isDesktop && !isTv && isTabletLayout && !useNativeBottomTabs
+        val topChromePadding = if (useFloatingTopBar || useDesktopTopBar || useTvTopBar) {
             val statusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             max(statusBarPadding + 24.dp, 48.dp) + 64.dp
         } else {
@@ -116,6 +123,7 @@ internal fun MainTabsDestination(
         val sidebarHoverSource = remember { MutableInteractionSource() }
         val isSidebarHovered by sidebarHoverSource.collectIsHoveredAsState()
         var isProfileStackVisible by remember { mutableStateOf(false) }
+        var homeMediaFilter by remember { mutableStateOf(HomeMediaFilter.All) }
 
         val isSidebarExpanded = when (navBarStyleSetting) {
             NavBarStyle.EXPANDED -> true
@@ -129,18 +137,25 @@ internal fun MainTabsDestination(
             label = "desktop_sidebar_width",
         )
 
-        val isSidebarAlwaysExpanded = useDesktopSidebar && navBarStyleSetting == NavBarStyle.EXPANDED
-        val contentStartPadding = if (useDesktopSidebar) {
-            if (isSidebarAlwaysExpanded) DesktopSidebarExpandedWidth else DesktopSidebarCollapsedWidth
+        val contentStartPadding = if (useTvSidebar) {
+            TvSidebarCollapsedWidth
+        } else if (useDesktopSidebar) {
+            // The sidebar expands on hover. Keep the tab content aligned to its
+            // animated width so the rail does not cover hero copy or cards.
+            animatedSidebarWidth
         } else {
             0.dp
         }
         val navBarGlowEnabled by ThemeSettingsRepository.navBarGlowEnabled.collectAsStateWithLifecycle()
         var isTopProfileSwitcherOpen by remember { mutableStateOf(false) }
+        val tvHeroPlayFocusRequester = remember { FocusRequester() }
         val floatingNavigationItems = listOf(
             FloatingNavigationItem(
-                selected = selectedTab == AppScreenTab.Home,
-                onClick = { onTabSelected(AppScreenTab.Home) },
+                selected = selectedTab == AppScreenTab.Home && homeMediaFilter == HomeMediaFilter.All,
+                onClick = {
+                    homeMediaFilter = HomeMediaFilter.All
+                    onTabSelected(AppScreenTab.Home)
+                },
                 icon = Icons.Filled.Home,
                 label = stringResource(Res.string.compose_nav_home),
             ),
@@ -166,6 +181,12 @@ internal fun MainTabsDestination(
                         onClick = onClick,
                         onProfileSelected = onProfileSelected,
                         onAddProfileRequested = onAddProfileRequested,
+                        openPopupOnClick = useDesktopTopBar || useTvTopBar,
+                        onSettingsRequested = if (useDesktopTopBar || useTvTopBar) {
+                            { onTabSelected(AppScreenTab.Settings) }
+                        } else {
+                            null
+                        },
                         hazeState = navBarHazeState,
                         onPopupStateChanged = { isTopProfileSwitcherOpen = it },
                         avatarSize = if (isDesktop && screenWidth < 800.dp) 26 else if (isDesktop && screenWidth > 1600.dp) 30 else 28,
@@ -173,6 +194,44 @@ internal fun MainTabsDestination(
                     )
                 },
             ),
+        )
+        val desktopNavigationItems = listOf(
+            FloatingNavigationItem(
+                selected = selectedTab == AppScreenTab.Home && homeMediaFilter == HomeMediaFilter.All,
+                onClick = {
+                    homeMediaFilter = HomeMediaFilter.All
+                    onTabSelected(AppScreenTab.Home)
+                },
+                icon = Icons.Filled.Home,
+                label = stringResource(Res.string.compose_nav_home),
+            ),
+            FloatingNavigationItem(
+                selected = selectedTab == AppScreenTab.Home && homeMediaFilter == HomeMediaFilter.TvShows,
+                onClick = {
+                    homeMediaFilter = HomeMediaFilter.TvShows
+                    onTabSelected(AppScreenTab.Home)
+                },
+                label = stringResource(Res.string.desktop_nav_tv_shows),
+            ),
+            FloatingNavigationItem(
+                selected = selectedTab == AppScreenTab.Home && homeMediaFilter == HomeMediaFilter.Movies,
+                onClick = {
+                    homeMediaFilter = HomeMediaFilter.Movies
+                    onTabSelected(AppScreenTab.Home)
+                },
+                label = stringResource(Res.string.desktop_nav_movies),
+            ),
+            FloatingNavigationItem(
+                selected = selectedTab == AppScreenTab.Home && homeMediaFilter == HomeMediaFilter.Anime,
+                onClick = {
+                    homeMediaFilter = HomeMediaFilter.Anime
+                    onTabSelected(AppScreenTab.Home)
+                },
+                label = "Anime",
+            ),
+            floatingNavigationItems[2],
+            floatingNavigationItems[1],
+            floatingNavigationItems[3],
         )
 
         Scaffold(
@@ -218,7 +277,7 @@ internal fun MainTabsDestination(
             },
         ) { innerPadding ->
             Box(modifier = Modifier.fillMaxSize()) {
-                val requiresNavBarHaze = if (useDesktopTopBar) {
+                val requiresNavBarHaze = if (useDesktopTopBar || useTvTopBar) {
                     true
                 } else if (isTabletLayout) {
                     useFloatingTopBar
@@ -240,6 +299,10 @@ internal fun MainTabsDestination(
                         state = state.copy(
                             tabsRouteActiveState = tabsRouteActiveState,
                             topChromePadding = topChromePadding,
+                            homeMediaFilter = homeMediaFilter,
+                            homeHeroPlayFocusRequester = tvHeroPlayFocusRequester.takeIf {
+                                (useTvTopBar || useTvSidebar) && selectedTab == AppScreenTab.Home
+                            },
                         ),
                         actions = tabActions,
                         modifier = Modifier
@@ -266,6 +329,38 @@ internal fun MainTabsDestination(
                     )
                 }
 
+                if (useTvSidebar) {
+                    val nav = desktopNavigationItems
+                    TvNetflixSidebar(
+                        items = listOf(nav[5], nav[0], nav[1], nav[2], nav[3], nav[4]).map { item ->
+                            TvSidebarItem(
+                                label = if (item === nav[4]) "My List" else item.label,
+                                icon = tvSidebarIconFor(
+                                    when (item) {
+                                        nav[5] -> "search"
+                                        nav[0] -> "home"
+                                        nav[1] -> "tv shows"
+                                        nav[2] -> "movies"
+                                        nav[3] -> "anime"
+                                        else -> "my list"
+                                    },
+                                ),
+                                selected = item.selected,
+                                onClick = item.onClick,
+                            )
+                        } + TvSidebarItem(
+                            label = stringResource(Res.string.compose_nav_settings),
+                            icon = tvSidebarIconFor("settings"),
+                            selected = selectedTab == AppScreenTab.Settings,
+                            onClick = { onTabSelected(AppScreenTab.Settings) },
+                        ),
+                        profileContent = {
+                            nav[6].content?.invoke(nav[6].onClick)
+                        },
+                        modifier = Modifier.align(Alignment.CenterStart),
+                    )
+                }
+
                 if (useFloatingTopBar) {
                     TabletFloatingTopBar(
                         selectedTab = selectedTab,
@@ -280,29 +375,13 @@ internal fun MainTabsDestination(
                     )
                 }
 
-                if (isTabletLayout && !useNativeBottomTabs && !isDesktop) {
-                    val tabletNavBarScrollState = remember { NuvioNavBarScrollState().apply { collapse() } }
-                    FloatingNavigationBar(
-                        modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 416.dp),
-                        scrollState = tabletNavBarScrollState,
-                        hazeState = navBarHazeState,
-                        contentPadding = PaddingValues(
-                            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 10.dp,
-                            bottom = 8.dp,
-                        ),
-                        compactSize = true,
-                        items = floatingNavigationItems,
-                        glowEnabled = navBarGlowEnabled,
-                    )
-                }
-
-                if (useDesktopTopBar) {
+                if (useDesktopTopBar || useTvTopBar) {
                     DesktopNavigationBar(
-                        items = floatingNavigationItems,
+                        items = desktopNavigationItems,
                         modifier = Modifier.align(Alignment.TopCenter),
                         contentPadding = PaddingValues(
-                            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 10.dp,
-                            bottom = 8.dp,
+                            top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + if (useTvTopBar) 24.dp else 10.dp,
+                            bottom = if (useTvTopBar) 12.dp else 8.dp,
                         ),
                         scrollState = navBarScrollState,
                         hazeState = navBarHazeState,
@@ -311,6 +390,13 @@ internal fun MainTabsDestination(
                         profileSwitcherOpen = isTopProfileSwitcherOpen,
                         windowWidth = screenWidth,
                         glowEnabled = navBarGlowEnabled,
+                        isTelevision = useTvTopBar,
+                        onSettingsClick = { onTabSelected(AppScreenTab.Settings) },
+                        onContentDownRequested = if (useTvTopBar && selectedTab == AppScreenTab.Home) {
+                            { tvHeroPlayFocusRequester.requestFocus() }
+                        } else {
+                            null
+                        },
                     )
                 }
 

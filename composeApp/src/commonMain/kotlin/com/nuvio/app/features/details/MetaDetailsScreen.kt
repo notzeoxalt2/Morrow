@@ -8,8 +8,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +49,7 @@ import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -60,6 +64,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -156,6 +163,7 @@ import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepositor
 import com.nuvio.app.features.watching.application.WatchingActions
 import com.nuvio.app.features.watching.application.WatchingState
 import com.nuvio.app.isDesktop
+import com.nuvio.app.isTv
 import com.kmpalette.rememberDominantColorState
 import com.kmpalette.extensions.painter.rememberPainterDominantColorState
 import kotlinx.coroutines.delay
@@ -165,9 +173,21 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 private val watchedMarkerDiagnosticLog = Logger.withTag("WatchedMarkerDiag")
-private const val DetailScrolledBackgroundDefaultMaxAlpha = 0.86f
+private const val DetailScrolledBackgroundDefaultMaxAlpha = 1f
 private const val DetailScrolledBackgroundCinematicMaxAlpha = 0.36f
-private const val DetailScrolledBackgroundFadeHeroFraction = 0.75f
+private const val DetailScrolledBackgroundFadeHeroFraction = 0.45f
+
+@OptIn(ExperimentalFoundationApi::class)
+private val TvMinimalBringIntoViewSpec = object : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val trailingEdge = offset + size
+        return when {
+            offset < 0f -> offset
+            trailingEdge > containerSize -> trailingEdge - containerSize
+            else -> 0f
+        }
+    }
+}
 
 internal fun detailScrolledBackgroundProgress(scrollOffsetPx: Float, heroHeightPx: Int): Float {
     if (scrollOffsetPx <= 0f || heroHeightPx <= 0) return 0f
@@ -184,7 +204,7 @@ internal fun detailScrolledBackgroundAlpha(
 }
 
 @Composable
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalSharedTransitionApi::class)
 fun MetaDetailsScreen(
     type: String,
     id: String,
@@ -767,6 +787,23 @@ fun MetaDetailsScreen(
                         else -> playText
                     }
                 }
+                // Warm the stream list for whatever Play will open, so the Streams
+                // screen is already filled when the user taps it.
+                val prefetchIsSeries = (meta.type == "series" || hasEpisodes) && seriesAction != null
+                val prefetchVideoId = if (prefetchIsSeries) seriesStreamVideoId ?: seriesAction?.videoId else meta.id
+                val prefetchSeason = if (prefetchIsSeries) seriesAction?.seasonNumber else null
+                val prefetchEpisode = if (prefetchIsSeries) seriesAction?.episodeNumber else null
+                LaunchedEffect(meta.id, prefetchVideoId, prefetchSeason, prefetchEpisode) {
+                    val targetId = prefetchVideoId ?: return@LaunchedEffect
+                    com.nuvio.app.features.streams.EpisodeStreamPrefetcher.prefetchPlayTarget(
+                        type = meta.type,
+                        videoId = targetId,
+                        parentMetaId = meta.id,
+                        season = prefetchSeason,
+                        episode = prefetchEpisode,
+                        fallbackTitle = meta.name,
+                    )
+                }
                 val onPrimaryPlayClick: () -> Unit = {
                     when {
                         (meta.type == "series" || hasEpisodes) && seriesAction != null -> {
@@ -924,6 +961,9 @@ fun MetaDetailsScreen(
                     )
                 }
                 val listState = rememberLazyListState()
+                LaunchedEffect(meta.id) {
+                    listState.scrollToItem(0)
+                }
                 val heroStretchState = rememberHeroStretchState(listState)
                 val density = LocalDensity.current
                 val safeAreaTopPx = with(density) {
@@ -994,7 +1034,22 @@ fun MetaDetailsScreen(
                     val colorScheme = MaterialTheme.colorScheme
                     val screenMaxWidth = maxWidth
                     val isTablet = screenMaxWidth >= 720.dp
-                    val useDesktopDetailLayout = isDesktop && screenMaxWidth >= 1000.dp
+                    // Landscape TV uses the same left-aligned cinematic hero as desktop.
+                    // The centered poster hero is intended for phone/tablet and pushes
+                    // actions and metadata below the fold on a TV viewport.
+                    val useDesktopDetailLayout = (isDesktop && screenMaxWidth >= 1000.dp) ||
+                        (isTv && screenMaxWidth >= 600.dp)
+                    val tvDetailPlayFocusRequester = remember(meta.id) { FocusRequester() }
+                    val tvDetailBackFocusRequester = remember(meta.id) { FocusRequester() }
+                    // On TV the remote's OK must start playback (Netflix behaviour),
+                    // so Play takes focus when the page opens instead of the back arrow.
+                    LaunchedEffect(meta.id) {
+                        if (!isTv) return@LaunchedEffect
+                        repeat(6) {
+                            kotlinx.coroutines.delay(120L)
+                            if (runCatching { tvDetailPlayFocusRequester.requestFocus() }.isSuccess) return@LaunchedEffect
+                        }
+                    }
                     val viewportHeight = maxHeight
                     val desktopPageHorizontalPadding = desktopPageHorizontalPaddingForWidth(screenMaxWidth.value)
                     val contentHorizontalPadding = if (isDesktop) {
@@ -1166,13 +1221,20 @@ fun MetaDetailsScreen(
                                     .background(scrolledBackgroundColor),
                             )
                         }
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .nestedScroll(heroStretchState.nestedScrollConnection)
-                                .zIndex(1f),
+                        CompositionLocalProvider(
+                            LocalBringIntoViewSpec provides if (isTv) {
+                                TvMinimalBringIntoViewSpec
+                            } else {
+                                LocalBringIntoViewSpec.current
+                            },
                         ) {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .nestedScroll(heroStretchState.nestedScrollConnection)
+                                    .zIndex(1f),
+                            ) {
                             if (useDesktopDetailLayout) {
                                 item(
                                     key = "detail-desktop-hero",
@@ -1180,6 +1242,9 @@ fun MetaDetailsScreen(
                                 ) {
                                     DesktopDetailHero(
                                         meta = meta,
+                                        viewportHeight = viewportHeight,
+                                        isTvLayout = isTv,
+                                        playFocusRequester = tvDetailPlayFocusRequester.takeIf { isTv },
                                         playButtonLabel = playButtonLabel,
                                         isSaved = isSaved,
                                         isWatched = isWatched,
@@ -1407,11 +1472,12 @@ fun MetaDetailsScreen(
                                 )
                             }
 
-                            item(
-                                key = "detail-bottom-spacer",
-                                contentType = "detail-spacer",
-                            ) {
-                                Spacer(modifier = Modifier.height(nuvioSafeBottomPadding(32.dp)))
+                                item(
+                                    key = "detail-bottom-spacer",
+                                    contentType = "detail-spacer",
+                                ) {
+                                    Spacer(modifier = Modifier.height(nuvioSafeBottomPadding(32.dp)))
+                                }
                             }
                         }
                         NuvioDesktopVerticalScrollbar(
@@ -1462,21 +1528,33 @@ fun MetaDetailsScreen(
                             )
                         }
 
-                        if (isDesktop) {
+                        if (isDesktop || (isTv && useDesktopDetailLayout)) {
                             NuvioBackButton(
                                 onClick = onBackFromDetails,
                                 modifier = Modifier
-                                    .padding(start = desktopPageHorizontalPadding, top = 32.dp)
+                                    .then(
+                                        if (isTv) {
+                                            Modifier
+                                                .focusRequester(tvDetailBackFocusRequester)
+                                                .focusProperties { down = tvDetailPlayFocusRequester }
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .padding(
+                                        start = if (isDesktop) desktopPageHorizontalPadding else 36.dp,
+                                        top = if (isDesktop) 32.dp else 28.dp,
+                                    )
                                     .zIndex(2f),
                                 containerColor = Color.Black.copy(alpha = 0.34f),
                                 showContainerOnDesktop = true,
                                 contentColor = MaterialTheme.colorScheme.onBackground,
-                                buttonSize = 48.dp,
-                                iconSize = 24.dp,
+                                buttonSize = if (isTv) 56.dp else 48.dp,
+                                iconSize = if (isTv) 28.dp else 24.dp,
                             )
                         }
 
-                        if (!isDesktop) {
+                        if (!isDesktop && !useDesktopDetailLayout) {
                             DetailFloatingHeader(
                                 meta = meta,
                                 isSaved = isSaved,

@@ -13,19 +13,51 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.nuvio.app.isDesktop
+import com.nuvio.app.isTv
 
 internal val LocalPosterClickAnchor = staticCompositionLocalOf<((PosterZoomAnchor) -> Unit)?> { null }
+
+@Composable
+internal fun Modifier.tvFocusOutline(
+    cornerRadius: Dp,
+    strokeWidth: Dp = 3.dp,
+): Modifier {
+    if (!isTv) return this
+
+    val focused = remember { mutableStateOf(false) }
+    return onFocusChanged { focused.value = it.isFocused }
+        .drawWithContent {
+            drawContent()
+            if (focused.value) {
+                val stroke = strokeWidth.toPx()
+                val inset = stroke
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset(inset, inset),
+                    size = Size(size.width - inset * 2, size.height - inset * 2),
+                    cornerRadius = CornerRadius((cornerRadius - strokeWidth).coerceAtLeast(0.dp).toPx()),
+                    style = Stroke(width = stroke),
+                )
+            }
+        }
+}
 
 internal class PosterLiftSource(private val graphicsContext: GraphicsContext) : RememberObserver {
     val layer = graphicsContext.createGraphicsLayer()
@@ -108,6 +140,7 @@ internal fun Modifier.posterCardClickable(
         }
     }
     return posterModifier
+        .tvFocusOutline(zoomCornerRadius)
         .desktopPosterHoverScale(
             enabled = hoverScaleEnabled,
             interactionSource = interactionSource,

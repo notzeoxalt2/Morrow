@@ -38,6 +38,10 @@ internal object AddonManifestParser {
             catalogs = root.catalogs(),
             behaviorHints = root.behaviorHints(),
             transportUrl = manifestUrl,
+            animeEpisodeNumbering = root.optionalString("animeEpisodeNumbering")
+                ?.trim()
+                ?.lowercase()
+                ?.takeIf { it == "absolute" || it == "season-local" || it == "anilist-entry" },
         )
     }
 

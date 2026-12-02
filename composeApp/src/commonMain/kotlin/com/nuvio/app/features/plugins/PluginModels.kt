@@ -4,19 +4,41 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 internal const val PLUGIN_REPOSITORY_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1_000L
-internal const val PLUGIN_DEFAULT_EXECUTION_TIMEOUT_MS = 15_000L
+// 30 s: slow but working providers were cut off at 15 s when many run at once.
+internal const val PLUGIN_DEFAULT_EXECUTION_TIMEOUT_MS = 30_000L
 internal const val PLUGIN_EXTENDED_EXECUTION_TIMEOUT_MS = 45_000L
+/** JustAnime has a slow server index; MeguAnimes performs a wider server fan-out. */
+internal const val PLUGIN_SLOW_CATALOG_EXECUTION_TIMEOUT_MS = 30_000L
+/**
+ * Bound simultaneous JS runtimes and provider requests to avoid UI and network overload.
+ * Phones and TVs keep 12; desktop raises it at startup (see desktop `Main.kt`) because
+ * provider lookups are almost entirely network waits, and with ~45 providers a cap of 12
+ * made the stream list arrive in four or five slow waves.
+ */
+internal object PluginConcurrency {
+    @kotlin.concurrent.Volatile
+    var limit: Int = 12
+}
+internal val MAX_CONCURRENT_PLUGIN_STREAM_LOOKUPS: Int get() = PluginConcurrency.limit
 internal const val PLUGIN_VERIFIED_ANIME_MAPPING_REQUIRED =
     "Skipped to avoid the wrong episode: this provider needs a verified absolute episode mapping."
+internal const val PLUGIN_ANIME_EPISODE_FORMAT_UNVERIFIED =
+    "Skipped to avoid the wrong episode: this provider's numbering has not been verified for later seasons."
 
 /** Keep the caller's timeout aligned with the runtime for providers that enumerate multiple servers. */
 internal fun pluginExecutionTimeoutMs(scraperId: String): Long {
     val providerId = scraperId.substringAfterLast(':').lowercase()
-    val extendedLookupProviders = listOf("aniflix", "meguanimes", "anikage", "animesalt")
-    return if (extendedLookupProviders.any { providerId == it || providerId.startsWith("$it-") }) {
-        PLUGIN_EXTENDED_EXECUTION_TIMEOUT_MS
-    } else {
-        PLUGIN_DEFAULT_EXECUTION_TIMEOUT_MS
+    // 4KHDHub/HDHub4u validate every link before returning; with dozens of providers
+    // sharing the network that can pass 15 s, so they got cut off and never showed up.
+    val extendedLookupProviders = listOf(
+        "aniflix", "anikage", "animesalt", "saltanime", "animegg",
+        "4khdhub", "hdhub4u",
+    )
+    return when {
+        providerId == "justanime" || providerId.startsWith("justanime-") ||
+            providerId == "meguanimes" || providerId.startsWith("meguanimes-") -> PLUGIN_SLOW_CATALOG_EXECUTION_TIMEOUT_MS
+        extendedLookupProviders.any { providerId == it || providerId.startsWith("$it-") } -> PLUGIN_EXTENDED_EXECUTION_TIMEOUT_MS
+        else -> PLUGIN_DEFAULT_EXECUTION_TIMEOUT_MS
     }
 }
 
@@ -25,6 +47,11 @@ internal fun isPluginRepositoryRefreshDue(
     nowEpochMs: Long,
 ): Boolean = lastUpdatedEpochMs <= 0L ||
     nowEpochMs - lastUpdatedEpochMs >= PLUGIN_REPOSITORY_REFRESH_INTERVAL_MS
+
+internal fun isBundledPluginRepositoryRefreshDue(
+    installedVersion: String?,
+    bundledVersion: String?,
+): Boolean = bundledVersion.isNullOrBlank() || installedVersion != bundledVersion
 
 @Serializable
 data class PluginManifest(
@@ -53,7 +80,7 @@ data class PluginManifestScraper(
     @SerialName("supportedFormats") val supportedFormats: List<String>? = null,
     @SerialName("supportsExternalPlayer") val supportsExternalPlayer: Boolean? = null,
     val limited: Boolean? = null,
-    /** "season-local" (default) or "absolute" for flat episode catalogs. */
+    /** "season-local", "absolute", or "anilist-entry" for anime episode coordinates. */
     val animeEpisodeNumbering: String? = null,
 )
 
@@ -97,35 +124,190 @@ data class PluginScraper(
     }
 }
 
-/** True when this scraper expects anime-specific IDs or absolute episode context. */
-internal fun PluginScraper.isAnimeProvider(): Boolean =
-    supportedTypes.any { normalizePluginType(it) == "anime" } ||
-        repositoryUrl.contains("anime", ignoreCase = true) ||
-        id.contains("anime", ignoreCase = true) ||
-        name.contains("anime", ignoreCase = true) ||
-        listOf(
-            "anidap", "anikage", "animesalt", "hianime", "animepahe", "anidb", "anikototv",
-            "aniwaves", "anitaku", "anistream", "miruro", "reanime", "animeheaven", "kurage",
-            "animedekho", "anime-nexus", "animex", "justanime", "lunarx", "saltanime", "marin", "zoro",
-            "yugen", "kickassanime", "allanime", "otaku",
-        ).any { marker ->
-            id.contains(marker, ignoreCase = true) || name.contains(marker, ignoreCase = true)
-        }
+/** Keep a previously downloaded adapter visible if its manifest still lists it but the update is unreachable. */
+internal fun PluginScraper.retainCachedCodeAfterLoadFailure(
+    scraperId: String,
+    repositoryUrl: String,
+    manifestScraper: PluginManifestScraper,
+): PluginScraper = copy(
+    id = scraperId,
+    repositoryUrl = repositoryUrl,
+    name = cleanProviderDisplayName(manifestScraper.name),
+    description = listOfNotNull(
+        manifestScraper.description?.takeIf(String::isNotBlank),
+        "Using cached provider code v$version because the latest script could not be downloaded.",
+    ).joinToString(" "),
+    // Keep the version of the code that is actually running instead of claiming the failed update was installed.
+    version = version,
+    filename = manifestScraper.filename,
+    supportedTypes = manifestScraper.supportedTypes,
+    enabled = when {
+        !manifestScraper.enabled -> false
+        manifestEnabled -> enabled
+        else -> true
+    },
+    manifestEnabled = manifestScraper.enabled,
+    hasSettings = manifestScraper.hasSettings,
+    logo = manifestScraper.logo,
+    contentLanguage = manifestScraper.contentLanguage ?: emptyList(),
+    formats = manifestScraper.formats ?: manifestScraper.supportedFormats,
+    animeEpisodeNumbering = manifestScraper.animeEpisodeNumbering,
+)
+
+/** True when this scraper declares Anime support or has a recognizable Anime adapter identity. */
+internal fun PluginScraper.isAnimeProvider(): Boolean {
+    if (supportedTypes.any { normalizePluginType(it) == "anime" }) return true
+
+    // Older Anime repos sometimes advertised their adapters as TV-only. Keep
+    // those known identities working without classifying any title/name that
+    // merely happens to contain the word "anime" as an Anime source.
+    val scraperId = id.substringAfterLast(':').providerIdentityKey()
+    val scraperName = name.providerIdentityKey()
+    return scraperId in knownAnimeProviderIdentities || scraperName in knownAnimeProviderIdentities
+}
+
+private val knownAnimeProviderIdentities = setOf(
+    "anidap", "anikage", "animesalt", "hianime", "hianimesite", "hianimes", "zoro",
+    "animepahe", "anidb", "anikoto", "anikototv", "aniwaves", "anitaku", "anistream", "miruro",
+    "reanime", "animeheaven", "kurage", "animedekho", "animenexus", "animex", "justanime",
+    "just4anime", "lunar", "lunarx", "saltanime", "marin", "yugen", "kickassanime", "kaa",
+    "allanime", "otaku", "otakustreamers", "otakutsu", "animegg", "animeworld", "watchanimeworld",
+    "meguanimes", "aniflix", "anichan", "aniclipse", "aniclover", "anify", "anihq", "anikura",
+    "anikuro", "anilast", "anilight", "animeloads", "animesilo", "animedunya", "animedex",
+    "animegers", "animekizz", "animelok", "animenosub", "animeonsen", "animeparadise", "animestream",
+    "animeya", "animeyubi", "animo", "animotvslash", "anipm", "anisnatch", "aniworld", "anixo",
+    "anizone", "av1encodes", "bettermelon", "enma", "fireanime", "gotaku", "itachi", "kaizokuanime",
+    "kaori", "kawaiianime", "kayoanimetv", "kazora", "kimoi", "kisskh", "kyren", "luffytv",
+    "megaplay", "mkissa", "nekowatch", "onianime", "pimpanime", "ramenflix", "sankanime", "senshi",
+    "shiro", "streamx", "watchanimex", "wco", "xanime", "yomi", "yumezone", "zenkai", "jjba",
+    "animejoker", "blakiteanime", "anime4u", "animedrive", "toonworld4all", "desidubanime",
+    "raretoonsindia", "animesogo", "kartoons", "kartoonsme", "ag48anime",
+)
+
+private fun String.providerIdentityKey(): String =
+    lowercase().filter(Char::isLetterOrDigit)
+
+/** Keep generic movie/TV providers out of Anime; anime crossover adapters must declare or identify Anime support. */
+/** Anime adapters always run; movie/TV providers also run for anime (they often have 4K). */
+internal fun PluginScraper.supportsAnimeRoute(isSeries: Boolean): Boolean =
+    isAnimeProvider() || animeRequestType(isSeries) != null
+
+/**
+ * Merge Anime-native adapters with movie/TV providers that support the same
+ * route. Anime adapters keep display priority.
+ */
+internal fun mergeAnimeRouteScrapers(
+    animeScrapers: List<PluginScraper>,
+    conventionalScrapers: List<PluginScraper>,
+    isSeries: Boolean,
+): List<PluginScraper> = (animeScrapers + conventionalScrapers)
+    .filter { it.supportsAnimeRoute(isSeries) }
+    .distinctBy { "${it.repositoryUrl.trimEnd('/').lowercase()}|${it.id.lowercase()}" }
+    .prioritizeAnimeProviderDisplayOrder()
+
+/** Give the two user-pinned anime sources stable placement and preserve all other manifest order. */
+internal fun List<PluginScraper>.prioritizeAnimeProviderDisplayOrder(): List<PluginScraper> =
+    withIndex()
+        .sortedWith(compareBy<IndexedValue<PluginScraper>> { it.value.animeProviderDisplayPriority() }.thenBy { it.index })
+        .map { it.value }
+
+private fun PluginScraper.animeProviderDisplayPriority(): Int = when (
+    id.substringAfterLast(':').lowercase().filter(Char::isLetterOrDigit)
+) {
+    "animesalt" -> 0
+    "hianime", "hianimesite" -> 1
+    else -> 2
+}
+
+/** Choose the provider's declared route for anime crossovers instead of forcing every scraper to `anime`. */
+internal fun PluginScraper.animeRequestType(isSeries: Boolean): String? = when {
+    // Anime adapters often keep a legacy TV/movie declaration for catalog
+    // compatibility. Preserve anime context so their code receives anime IDs,
+    // title aliases, and episode coordinates.
+    isAnimeProvider() -> "anime"
+    isSeries && supportedTypes.any { normalizePluginType(it) == "tv" } -> "tv"
+    !isSeries && supportedTypes.any { normalizePluginType(it) == "movie" } -> "movie"
+    else -> null
+}
 
 private val absoluteEpisodeAnimeProviderIds = setOf(
-    "hianime-site", "anikage", "miruro", "reanime", "animeheaven", "kickassanime",
-    "anidap", "anistream", "animex", "justanime", "meguanimes",
+    // These catalogs expose the title as one flat episode list. Providers that
+    // address a specific AniList installment are listed separately below.
+    "animeheaven", "anikoto-site", "anikototv",
 )
+
+// Remote manifests may predate the numbering field. These native catalogs
+// expose separate season pages, so keep their older cached copies season-local.
+private val seasonLocalAnimeProviderIds = setOf(
+    "animesalt", "saltanime", "animeworld", "watchanimeworld",
+)
+
+// These site catalogs label requests season-locally, but some seasons encode
+// the episode path using a franchise-wide suffix (for example, Naruto S5E41
+// is listed by its site as 5x220). The absolute crosswalk is an optional hint:
+// the adapters can still use catalogs whose season episodes start at 1.
+private val seasonLocalAnimeProvidersWithFranchiseOffsets = setOf("animesalt", "saltanime")
+
+// Old bundles with these IDs are wrappers around Anidap's shared resolver,
+// not verified adapters for the sites named by their labels. Keep the guard
+// effective for already-cached manifests that do not yet declare a mode.
+private val unverifiedAnimeEpisodeProviderIds = setOf(
+    "animepahe", "anidb", "aniwaves", "anitaku", "kurage", "anime-nexus", "lunarx",
+)
+
+private val aniListEntryEpisodeProviderIds = setOf(
+    "anikage", "anidap", "anistream", "animex", "justanime", "miruro",
+    "reanime", "meguanimes", "aniflix", "kickassanime", "animegg", "hianime-site",
+)
+
+/** These adapters look up an AniList installment and number episodes inside that entry. */
+internal fun PluginScraper.usesAniListEntryEpisodeNumbering(): Boolean = when (animeEpisodeNumbering?.trim()?.lowercase()) {
+    "anilist-entry" -> true
+    "absolute", "season-local" -> false
+    else -> id.substringAfterLast(':').trim().lowercase() in aniListEntryEpisodeProviderIds
+}
 
 /** Whether this provider expects flat, absolute numbering for Anime episodes. */
 internal fun PluginScraper.usesAbsoluteAnimeEpisodeNumbering(): Boolean = when (animeEpisodeNumbering?.trim()?.lowercase()) {
     "absolute" -> true
-    "season-local" -> false
+    "season-local", "anilist-entry" -> false
     else -> id.substringAfterLast(':').trim().lowercase() in absoluteEpisodeAnimeProviderIds
 }
 
-internal fun PluginScraper.animeEpisodeNumberingMode(): String =
-    if (usesAbsoluteAnimeEpisodeNumbering()) "absolute" else "season-local"
+private fun PluginScraper.usesSeasonLocalAnimeEpisodeNumbering(): Boolean = when (animeEpisodeNumbering?.trim()?.lowercase()) {
+    "season-local" -> true
+    "absolute", "anilist-entry", "unverified" -> false
+    else -> id.substringAfterLast(':').trim().lowercase() in seasonLocalAnimeProviderIds
+}
+
+internal fun PluginScraper.animeEpisodeNumberingMode(): String {
+    val declared = animeEpisodeNumbering?.trim()?.lowercase()
+    return when (declared) {
+        "absolute" -> "absolute"
+        "season-local" -> "season-local"
+        "anilist-entry" -> "anilist-entry"
+        "unverified" -> "unverified"
+        else -> when {
+            usesAniListEntryEpisodeNumbering() -> "anilist-entry"
+            usesAbsoluteAnimeEpisodeNumbering() -> "absolute"
+            usesSeasonLocalAnimeEpisodeNumbering() -> "season-local"
+            id.substringAfterLast(':').trim().lowercase() in unverifiedAnimeEpisodeProviderIds -> "unverified"
+            // An undeclared contract is not evidence of season-local numbering.
+            // The repositories will skip later-season requests until the adapter
+            // or manifest provides a verified mapping.
+            else -> "unverified"
+        }
+    }
+}
+
+/** Avoid asking an adapter with no established numbering contract for later-season episodes. */
+internal fun PluginScraper.requiresVerifiedAnimeEpisodeNumbering(
+    season: Int?,
+    isAnime: Boolean,
+): Boolean = isAnime &&
+    isAnimeProvider() &&
+    animeEpisodeNumberingMode() == "unverified" &&
+    season != null && season > 1
 
 /** Avoid querying a flat catalog with a season-local number when the mapping is unknown. */
 internal fun PluginScraper.requiresVerifiedAbsoluteAnimeEpisode(
@@ -137,6 +319,16 @@ internal fun PluginScraper.requiresVerifiedAbsoluteAnimeEpisode(
     usesAbsoluteAnimeEpisodeNumbering() &&
     season != null && season > 1 &&
     absoluteAnimeEpisode?.let { it > 0 } != true
+
+/** Whether a season-local adapter can use the whole-series number to resolve an offset site URL. */
+internal fun PluginScraper.needsAbsoluteAnimeEpisodeHint(
+    season: Int?,
+    isAnime: Boolean,
+): Boolean = isAnime &&
+    isAnimeProvider() &&
+    animeEpisodeNumberingMode() == "season-local" &&
+    (season ?: 0) > 1 &&
+    id.substringAfterLast(':').trim().lowercase() in seasonLocalAnimeProvidersWithFranchiseOffsets
 
 /** Explicit manifest metadata wins; known flat-catalog adapters also survive stale manifests. */
 internal fun PluginScraper.episodeArgument(
@@ -294,7 +486,20 @@ internal fun StoredPluginScraper.restorePluginScraper(
 }
 
 internal fun normalizePluginType(value: String): String =
-    when (value.lowercase()) {
-        "series", "show", "other" -> "tv"
-        else -> value.lowercase()
+    when (value.trim().lowercase().replace('_', ' ').replace('-', ' ').replace(Regex("\\s+"), " ")) {
+        "series", "show", "shows", "tv show", "tv shows", "tv series", "other" -> "tv"
+        "movies", "film", "films", "feature film", "feature films" -> "movie"
+        else -> value.trim().lowercase()
     }
+
+/**
+ * Drop leading emoji / mis-encoded symbol words from a provider name
+ * ("🎬 MoviesHunt", "≡ƒÄ¼ MoviesHunt" -> "MoviesHunt"). Words with any ASCII
+ * letter or digit are kept, so real names are never changed.
+ */
+internal fun cleanProviderDisplayName(name: String): String {
+    val words = name.trim().split(' ', '\t').filter { it.isNotEmpty() }
+    val firstReal = words.indexOfFirst { word -> word.any { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' } }
+    if (firstReal <= 0) return name.trim()
+    return words.drop(firstReal).joinToString(" ")
+}

@@ -1,11 +1,14 @@
 package com.nuvio.app.features.details
 
+import com.nuvio.app.features.plugins.animeEntryCoordinate
+
 import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.AddonManifest
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.buildAddonResourceUrl
 import com.nuvio.app.features.addons.enabledAddons
 import com.nuvio.app.features.addons.fetchAddonResponseText
+import com.nuvio.app.features.anime.AnimeMetadataSingleFlight
 import com.nuvio.app.features.anime.AnimeMetadataService
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.filterReleasedItems
@@ -48,6 +51,7 @@ object MetaDetailsRepository {
     private var activeRequestKey: String? = null
     private val cachedMetaByRequestKey = mutableMapOf<String, CachedMetaEntry>()
     private val animeEnrichmentStarted = mutableSetOf<String>()
+    private val animeMetadataSingleFlight = AnimeMetadataSingleFlight<MetaDetails>()
 
     fun load(type: String, id: String) {
         log.d { "load() called — type=$type id=$id" }
@@ -388,16 +392,12 @@ object MetaDetailsRepository {
         fallbackItemType: String,
     ) {
         if (!isAnimeMetadata(meta, fallbackItemType)) return
-        val needsAnimeMapping = meta.malId == null || meta.videos.any {
-            it.season != null && it.season > 0 && it.episode != null && it.episode > 0 &&
-                ((it.absoluteEpisodeNumber == null || it.absoluteEpisodeNumber <= 0) || it.animeMalId == null)
-        }
-        if (!needsAnimeMapping || !animeEnrichmentStarted.add(requestKey)) return
+        if (!needsAnimeMapping(meta) || !animeEnrichmentStarted.add(requestKey)) return
 
         scope.launch {
             val enriched = try {
                 withContext(Dispatchers.Default) {
-                    withTimeoutOrNull(6_000L) {
+                    animeMetadataSingleFlight.run(requestKey, operationTimeoutMs = 6_000L) {
                         AnimeMetadataService.enrichMeta(meta, fallbackItemId)
                     }
                 }
@@ -409,8 +409,15 @@ object MetaDetailsRepository {
                 null
             }
 
-            if (enriched == null) return@launch
-            val current = cachedMetaByRequestKey[requestKey] ?: return@launch
+            if (enriched == null) {
+                // A timeout or temporary metadata failure must not suppress a later retry.
+                animeEnrichmentStarted.remove(requestKey)
+                return@launch
+            }
+            val current = cachedMetaByRequestKey[requestKey] ?: run {
+                animeEnrichmentStarted.remove(requestKey)
+                return@launch
+            }
             val mergedBase = mergeAnimeMetadata(current.baseMeta, enriched)
             val mergedScreen = current.metaScreenMeta?.let { mergeAnimeMetadata(it, enriched) }
             cachedMetaByRequestKey[requestKey] = current.copy(
@@ -418,12 +425,25 @@ object MetaDetailsRepository {
                 metaScreenMeta = mergedScreen,
             )
 
+            // A valid AniList entry can still lack this episode's crosswalk. Let a later
+            // visit retry instead of treating that partial response as a completed mapping.
+            if (needsAnimeMapping(mergedBase) || (mergedScreen?.let(::needsAnimeMapping) == true)) {
+                animeEnrichmentStarted.remove(requestKey)
+            }
+
             if (activeRequestKey == requestKey && _uiState.value.meta?.id == meta.id) {
                 val stateMeta = mergedScreen ?: mergedBase
                 _uiState.value = _uiState.value.copy(meta = stateMeta.withUnreleasedFilter())
             }
         }
     }
+
+    private fun needsAnimeMapping(meta: MetaDetails): Boolean =
+        meta.malId == null || meta.videos.any {
+            it.season != null && it.season > 0 && it.episode != null && it.episode > 0 &&
+                ((it.absoluteEpisodeNumber == null || it.absoluteEpisodeNumber <= 0) || it.animeMalId == null ||
+                    (it.season > 1 && (it.animeEntryId == null || it.animeEntryEpisode == null)))
+        }
 
     private fun isAnimeMetadata(meta: MetaDetails, fallbackItemType: String): Boolean =
         fallbackItemType.equals("anime", ignoreCase = true) ||
@@ -445,11 +465,15 @@ object MetaDetailsRepository {
                 title = if (video.title.startsWith("Episode ", ignoreCase = true)) mapped.title else video.title,
                 absoluteEpisodeNumber = mapped.absoluteEpisodeNumber ?: video.absoluteEpisodeNumber,
                 animeMalId = mapped.animeMalId ?: video.animeMalId,
+                animeEntryId = mapped.animeEntryId ?: video.animeEntryId,
+                animeEntryEpisode = mapped.animeEntryEpisode ?: video.animeEntryEpisode,
+                animeEntryTitle = mapped.animeEntryTitle ?: video.animeEntryTitle,
                 thumbnail = video.thumbnail ?: mapped.thumbnail,
                 overview = video.overview ?: mapped.overview,
             )
         }
         return current.copy(
+            anilistId = current.anilistId ?: enriched.anilistId,
             malId = current.malId ?: enriched.malId,
             imdbId = current.imdbId ?: enriched.imdbId,
             background = current.background ?: enriched.background,
@@ -618,8 +642,87 @@ object MetaDetailsRepository {
         val current = _uiState.value.meta
         if (id == null) return current
         if (current?.id == id || current?.imdbId == id) return current
-        return cachedMetaByRequestKey.values.firstOrNull { it.baseMeta.id == id || it.baseMeta.imdbId == id }?.baseMeta
+        return cachedMetaByRequestKey.entries
+            .firstOrNull { (key, value) ->
+                key.substringAfter(':') == id || value.baseMeta.id == id || value.baseMeta.imdbId == id
+            }
+            ?.value?.let { it.metaScreenMeta ?: it.baseMeta }
     }
+
+    /** Resolve an uncached Continue Watching parent without changing the active detail screen. */
+    internal suspend fun prepareAnimeMetadataForStream(type: String, id: String): Boolean {
+        if (id.isBlank() || getActiveMeta(id) != null) return false
+        val base = withTimeoutOrNull(8_000L) { fetch(type, id) } ?: return false
+        if (!isAnimeMetadata(base, type)) return false
+        val requestKey = "$type:$id"
+        val enriched = animeMetadataSingleFlight.run(requestKey, operationTimeoutMs = 6_000L) {
+            AnimeMetadataService.enrichMeta(base, id)
+        } ?: base
+        val current = cachedMetaByRequestKey[requestKey]
+        if (current != null) {
+            cachedMetaByRequestKey[requestKey] = current.copy(baseMeta = mergeAnimeMetadata(current.baseMeta, enriched))
+        }
+        return true
+    }
+
+    /**
+     * Wait briefly for the background AniZip crosswalk when a flat-numbered provider needs it.
+     * Season-local providers can load immediately; without this wait, absolute-numbered providers
+     * were permanently reported as empty if the user opened streams before enrichment finished.
+     */
+    suspend fun awaitAnimeAbsoluteEpisodeNumber(
+        id: String?,
+        season: Int?,
+        episode: Int?,
+        timeoutMs: Long = 5_000L,
+    ): Int? {
+        val targetSeason = season?.takeIf { it > 0 } ?: return null
+        val targetEpisode = episode?.takeIf { it > 0 } ?: return null
+        getActiveMeta(id)?.absoluteEpisodeNumber(targetSeason, targetEpisode)?.let { return it }
+
+        val activeMetaId = getActiveMeta(id)?.id ?: _uiState.value.meta?.id ?: return null
+        val resolved = withTimeoutOrNull(timeoutMs) {
+            uiState.first { state ->
+                val currentMeta = state.meta
+                currentMeta?.id == activeMetaId &&
+                    currentMeta.absoluteEpisodeNumber(targetSeason, targetEpisode) != null
+            }.meta?.absoluteEpisodeNumber(targetSeason, targetEpisode)
+        }
+        return resolved ?: getActiveMeta(id)?.absoluteEpisodeNumber(targetSeason, targetEpisode)
+    }
+
+    /** Wait for the selected episode's verified AniList entry identity and local index. */
+    internal suspend fun awaitAnimeEntryCoordinate(
+        id: String?, season: Int?, episode: Int?, timeoutMs: Long = 7_000L,
+    ): com.nuvio.app.features.plugins.AnimeEntryCoordinate? {
+        val targetSeason = season?.takeIf { it > 0 } ?: return null
+        val targetEpisode = episode?.takeIf { it > 0 } ?: return null
+        getActiveMeta(id).animeEntryCoordinate(targetSeason, targetEpisode)?.let { return it }
+        val selectedMeta = getActiveMeta(id) ?: return null
+        val activeMetaId = selectedMeta.id
+        if (_uiState.value.meta?.id != activeMetaId) {
+            val requestKey = findAnimeMetadataRequestKey(selectedMeta, id)
+                ?: "${selectedMeta.type}:${id ?: activeMetaId}"
+            return withTimeoutOrNull(timeoutMs) {
+                animeMetadataSingleFlight.run(requestKey, operationTimeoutMs = timeoutMs) {
+                    AnimeMetadataService.enrichMeta(selectedMeta, id ?: activeMetaId)
+                }
+                    ?.animeEntryCoordinate(targetSeason, targetEpisode)
+            }
+        }
+        return withTimeoutOrNull(timeoutMs) {
+            uiState.first { state ->
+                state.meta?.id == activeMetaId && state.meta.animeEntryCoordinate(targetSeason, targetEpisode) != null
+            }.meta.animeEntryCoordinate(targetSeason, targetEpisode)
+        } ?: getActiveMeta(id).animeEntryCoordinate(targetSeason, targetEpisode)
+    }
+
+    private fun findAnimeMetadataRequestKey(meta: MetaDetails, id: String?): String? =
+        cachedMetaByRequestKey.entries.firstOrNull { (key, cached) ->
+            (id != null && key.substringAfter(':') == id) ||
+                cached.baseMeta.id == meta.id || cached.metaScreenMeta?.id == meta.id ||
+                (id != null && (cached.baseMeta.imdbId == id || cached.metaScreenMeta?.imdbId == id))
+        }?.key
 
     fun findEmbeddedStreams(videoId: String): List<com.nuvio.app.features.streams.StreamItem> {
         val meta = _uiState.value.meta ?: return emptyList()

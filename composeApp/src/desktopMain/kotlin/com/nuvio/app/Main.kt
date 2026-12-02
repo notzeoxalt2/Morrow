@@ -24,6 +24,7 @@ import com.nuvio.app.core.ui.NuvioTheme
 import com.nuvio.app.features.p2p.P2pStreamingEngine
 import com.nuvio.app.features.plugins.configureDesktopQuickJsLibrary
 import com.nuvio.app.features.player.PlatformPlayerSurface
+import com.nuvio.app.features.player.PlayerScreen
 import com.nuvio.app.features.player.desktop.DesktopAppFullscreenController
 import com.nuvio.app.features.player.desktop.DesktopHostOs
 import com.nuvio.app.features.player.desktop.DesktopWindowGeometry
@@ -39,6 +40,7 @@ import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.settings.AppIconRepository
 import com.nuvio.app.features.settings.applyDesktopRendererPreference
 import com.nuvio.app.features.settings.transparentPreviewResource
+import com.nuvio.app.DesktopUiMcpServer
 import java.awt.Desktop
 import javax.imageio.ImageIO
 import java.awt.Color as AwtColor
@@ -49,6 +51,10 @@ private const val MacosDarkAquaAppearance = "NSAppearanceNameDarkAqua"
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
+    // Desktop has the cores and memory to query every provider in parallel.
+    // Same as phones: 12 at a time so the best providers (started first) get the bandwidth
+    // instead of 24 fighting over it and slow ones like 4KHDHub timing out.
+    com.nuvio.app.features.plugins.PluginConcurrency.limit = 12
     // On Linux, initialize GTK BEFORE AWT/Compose/Skia to prevent GdkDisplayManager
     // type registration conflict (Skiko partially loads GDK without full GTK init).
     if (System.getProperty("os.name", "").lowercase().contains("linux")) {
@@ -62,6 +68,7 @@ fun main(args: Array<String>) {
     installDesktopOpenUriHandler()
     handleDesktopLaunchArgs(args)
     preloadNativePlayerBridgeAsync()
+    DesktopUiMcpServer.startFromEnvironment()
     // Load cached profile data synchronously so the profile color is available
     // on the very first Compose frame (matching Android's SharedPreferences behavior).
     ProfileRepository.loadCachedProfiles()
@@ -74,6 +81,10 @@ fun main(args: Array<String>) {
                 ?: System.getenv("NUVIO_DESKTOP_SMOKE_PLAYER_URL")
             )
             ?.takeIf { it.isNotBlank() }
+        val smokePlayerControls = (
+            System.getProperty("nuvio.desktop.smokePlayerControls")
+                ?: System.getenv("NUVIO_DESKTOP_SMOKE_PLAYER_CONTROLS")
+            ).equals("1", ignoreCase = true)
         val wasFullscreenOnLastExit = remember { DesktopWindowModeStorage.loadWasFullscreen() }
         val wasMaximizedOnLastExit = remember { DesktopWindowModeStorage.loadWasMaximized() }
         val savedGeometry = remember { DesktopWindowModeStorage.loadWindowedGeometry() }
@@ -103,10 +114,15 @@ fun main(args: Array<String>) {
         SwingWindow(
             onCloseRequest = {
                 P2pStreamingEngine.shutdown()
+                DesktopUiMcpServer.stop()
                 SentryInitializer.close()
                 exitApplication()
             },
-            title = if (smokePlayerUrl == null) "Morrow" else "Morrow Player Smoke",
+            title = when {
+                smokePlayerUrl == null -> "Morrow"
+                smokePlayerControls -> "Morrow Player Review"
+                else -> "Morrow Player Smoke"
+            },
             state = windowState,
             icon = painterResource(appIconState.selected.transparentPreviewResource),
             init = ::configureMacosWindowBeforePeer,
@@ -121,6 +137,7 @@ fun main(args: Array<String>) {
                 window.isVisible = true
                 window.toFront()
                 window.requestFocus()
+                DesktopUiMcpServer.attachWindow(window)
             }
             LaunchedEffect(window, appIconState.selected) {
                 com.nuvio.app.features.settings.WindowsAppShortcutIconUpdater.updateAsync(
@@ -202,16 +219,34 @@ fun main(args: Array<String>) {
             if (smokePlayerUrl == null) {
                 App(bypassAppGate = false)
             } else {
-                // The player surface reads LocalNuvioPlatformDensity, which only
-                // NuvioTheme provides — the bare smoke harness must supply it too.
                 NuvioTheme {
-                    PlatformPlayerSurface(
-                        sourceUrl = smokePlayerUrl,
-                        modifier = Modifier.fillMaxSize(),
-                        onControllerReady = {},
-                        onSnapshot = {},
-                        onError = {},
-                    )
+                    if (smokePlayerControls) {
+                        PlayerScreen(
+                            profileId = 1,
+                            title = "Morrow Player Review",
+                            sourceUrl = smokePlayerUrl,
+                            providerName = "Public review sample",
+                            streamTitle = "Playback controls review",
+                            streamSubtitle = "Sample video · Desktop UI review",
+                            onBack = { releaseBeforeBack ->
+                                releaseBeforeBack({}, {})
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            episodeTitle = null,
+                            contentType = "movie",
+                            parentMetaId = "morrow-desktop-player-review",
+                            parentMetaType = "movie",
+                        )
+                    } else {
+                        // The surface reads LocalNuvioPlatformDensity, which NuvioTheme provides.
+                        PlatformPlayerSurface(
+                            sourceUrl = smokePlayerUrl,
+                            modifier = Modifier.fillMaxSize(),
+                            onControllerReady = {},
+                            onSnapshot = {},
+                            onError = {},
+                        )
+                    }
                 }
             }
         }

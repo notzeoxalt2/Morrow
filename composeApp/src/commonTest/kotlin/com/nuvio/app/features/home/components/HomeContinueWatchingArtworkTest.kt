@@ -2,10 +2,18 @@ package com.nuvio.app.features.home.components
 
 import com.nuvio.app.features.watchprogress.ContinueWatchingItem
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class HomeContinueWatchingArtworkTest {
+    @Test
+    fun artworkFailureAdvancesThenFallsBackAfterLastCandidate() {
+        assertEquals(1, nextContinueWatchingArtworkIndex(currentIndex = 0, lastIndex = 2))
+        assertEquals(2, nextContinueWatchingArtworkIndex(currentIndex = 1, lastIndex = 2))
+        assertEquals(-1, nextContinueWatchingArtworkIndex(currentIndex = 2, lastIndex = 2))
+    }
+
     @Test
     fun inProgressEpisodeThumbnailRemainsBlurredUntilWatched() {
         val item = item(progressFraction = 0.5f)

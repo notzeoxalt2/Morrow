@@ -100,6 +100,7 @@ internal fun PlayerScreenRuntime.restorePersistedTrackPreferenceIfNeeded() {
     }
 
     restorePersistedAudioPreference(preference)
+    var addonRestorePending = false
 
     when (preference.subtitleType) {
         PersistedSubtitleSelectionType.DISABLED -> {
@@ -132,6 +133,9 @@ internal fun PlayerScreenRuntime.restorePersistedTrackPreferenceIfNeeded() {
                 preference = preference,
                 itemId = subtitlePreferenceItemId,
             )
+            // Next episode: the exact file differs, so carry the choice over by
+            // language (same addon first) once this episode's addon subs load.
+            val carried = if (url == null) carryOverAddonSubtitle(preference) else null
             if (url != null) {
                 selectedAddonSubtitleId = url ?: preference.addonSubtitleId
                 selectedSubtitleIndex = -1
@@ -139,6 +143,15 @@ internal fun PlayerScreenRuntime.restorePersistedTrackPreferenceIfNeeded() {
                 playerController?.setSubtitleUri(url)
                 preferredSubtitleSelectionApplied = true
                 isUserExplicitSubtitleSelection = true
+            } else if (carried != null) {
+                selectedAddonSubtitleId = carried.selectionKey
+                selectedSubtitleIndex = -1
+                useCustomSubtitles = true
+                playerController?.setSubtitleUri(carried.url)
+                preferredSubtitleSelectionApplied = true
+                isUserExplicitSubtitleSelection = true
+            } else if (isLoadingAddonSubtitles || addonSubtitles.isEmpty()) {
+                addonRestorePending = true
             } else {
                 selectedAddonSubtitleId = null
                 selectedSubtitleIndex = -1
@@ -147,9 +160,24 @@ internal fun PlayerScreenRuntime.restorePersistedTrackPreferenceIfNeeded() {
         }
     }
 
-    trackPreferenceRestoreApplied = audioTracks.isNotEmpty() ||
+    trackPreferenceRestoreApplied = !addonRestorePending && audioTracks.isNotEmpty() ||
+        !addonRestorePending &&
         (preference.audioTrackId.isNullOrBlank() && preference.audioLanguage.isNullOrBlank() &&
             preference.audioName.isNullOrBlank())
+}
+
+private fun PlayerScreenRuntime.carryOverAddonSubtitle(
+    preference: PersistedPlayerTrackPreference,
+): AddonSubtitle? {
+    val language = normalizeLanguageCode(preference.subtitleLanguage) ?: preference.subtitleLanguage?.lowercase()
+        ?: return null
+    val sameLanguage = addonSubtitles.filter {
+        (normalizeLanguageCode(it.language) ?: it.language.lowercase()) == language
+    }
+    if (sameLanguage.isEmpty()) return null
+    val addonName = preference.addonSubtitleAddonName?.trim().orEmpty()
+    return sameLanguage.firstOrNull { addonName.isNotEmpty() && it.addonName?.trim() == addonName }
+        ?: sameLanguage.first()
 }
 
 internal fun PlayerScreenRuntime.refreshTracks() {

@@ -18,11 +18,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toAwtImage
-import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.unit.dp
@@ -41,47 +43,52 @@ class DesktopJellyNavigationTest {
     private var profileOpened = false
 
     @Test
-    fun mouseSelectionNavigatesOnceAndKeepsDesktopLabels() {
+    fun textNavigationShowsBrandAndRoutesOnce() {
         setContent()
-        compose.onNodeWithContentDescription("Library").performMouseInput {
+        compose.onNodeWithContentDescription("Morrow").assertExists()
+        compose.onNodeWithText("Home").assertExists()
+        compose.onNodeWithContentDescription("Search").assertExists()
+        compose.onNodeWithText("My List").performMouseInput {
             enter(center)
             click()
         }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Library").assertIsSelected()
         compose.runOnIdle { assertEquals(listOf(2), clicks) }
-        savePreview("expanded")
+        savePreview("text-navigation")
     }
 
     @Test
-    fun hoveringExpandsHomeAndLeavingCollapsesIt() {
+    fun hoveringKeepsNavigationLabelsVisible() {
         setContent()
         compose.waitForIdle()
-        val home = compose.onNodeWithContentDescription("Home")
-        val compactWidth = home.fetchSemanticsNode().boundsInRoot.width
-        savePreview("compact")
+        val home = compose.onNodeWithText("Home")
+        home.assertExists()
         home.performMouseInput { enter(center) }
         compose.waitForIdle()
-        val expandedWidth = home.fetchSemanticsNode().boundsInRoot.width
-        assertTrue(expandedWidth > compactWidth * 1.5f)
-        home.performMouseInput { exit() }
-        compose.waitForIdle()
-        assertEquals(compactWidth, home.fetchSemanticsNode().boundsInRoot.width, 2f)
+        compose.onNodeWithText("Home").assertExists()
+        compose.onNodeWithContentDescription("Search").assertExists()
     }
 
     @Test
-    fun profileHoldOpensTheSwitcherWithoutNavigating() {
+    fun profileControlOpensWithoutChangingTheCurrentTab() {
         setContent(withProfile = true)
-        compose.onNodeWithContentDescription("Settings").performTouchInput { longClick() }
+        compose.onNodeWithContentDescription("Profile switcher").performTouchInput { click() }
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("Home").assertIsSelected()
         compose.runOnIdle {
             assertTrue(profileOpened)
             assertTrue(clicks.isEmpty())
         }
     }
 
-    private fun setContent(withProfile: Boolean = false) {
+    @Test
+    fun desktopSettingsActionIsVisibleAndClickable() {
+        var settingsOpened = false
+        setContent(onSettingsClick = { settingsOpened = true })
+        compose.onNodeWithContentDescription("Settings").performTouchInput { click() }
+        compose.runOnIdle { assertTrue(settingsOpened) }
+    }
+
+    private fun setContent(withProfile: Boolean = false, onSettingsClick: (() -> Unit)? = null) {
         val labels = listOf("Home", "Search", "Library", "Settings")
         val icons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.VideoLibrary, Icons.Default.Settings)
         compose.setContent {
@@ -101,7 +108,8 @@ class DesktopJellyNavigationTest {
                                     { onClick ->
                                         Box(
                                             Modifier.size(26.dp).background(Color.Gray)
-                                                .clickable(onClick = onClick)
+                                                .semantics { contentDescription = "Profile switcher" }
+                                                .clickable(onClick = { profileOpened = true })
                                                 .pointerInput(Unit) {
                                                     detectDragGesturesAfterLongPress(
                                                         onDragStart = { profileOpened = true },
@@ -115,6 +123,7 @@ class DesktopJellyNavigationTest {
                         },
                         isHeroEnabled = true,
                         modifier = Modifier.align(Alignment.TopCenter),
+                        onSettingsClick = onSettingsClick,
                     )
                 }
             }

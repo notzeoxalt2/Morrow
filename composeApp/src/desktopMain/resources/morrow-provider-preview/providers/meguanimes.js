@@ -1,49 +1,3 @@
-// Validate the actual first media route, not just an accessible master playlist.
-async function morrowMediaFetch(url, options) {
-  if(globalThis.SCRAPER_ID)return fetch(url,options);
-  let timer;
-  try {
-    return await Promise.race([fetch(url, options), new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Media validation timeout')), 3500);
-    })]);
-  } finally { if (timer) clearTimeout(timer); }
-}
-async function morrowAccessibleHls(url, headers, playlist) {
-  try {
-    let base = url, body = playlist;
-    for (let depth = 0; depth < 4; depth++) {
-      if (!body) {
-        const response = await morrowMediaFetch(base, {headers});
-        if (!response.ok) return false;
-        body = await response.text();
-        base = response.url || base;
-      }
-      if (!body.trimStart().startsWith('#EXTM3U')) return false;
-      const lines = body.split(/\r?\n/).map(line => line.trim());
-      const variants = [];
-      for (let i=0; i<lines.length; i++) if (lines[i].startsWith('#EXT-X-STREAM-INF:')) {
-        const resolution = /RESOLUTION=(\d+)x(\d+)/i.exec(lines[i]);
-        const bandwidth = /(?:^|,)BANDWIDTH=(\d+)/i.exec(lines[i].slice(18));
-        const uri = lines.slice(i+1).find(line => line && !line.startsWith('#'));
-        if (uri) variants.push({uri,area:resolution?Number(resolution[1])*Number(resolution[2]):0,bitrate:Number(bandwidth?.[1])||0});
-      }
-      if (variants.length) {
-        variants.sort((a,b) => b.area-a.area || b.bitrate-a.bitrate);
-        base = new URL(variants[0].uri, base).href; body = null; continue;
-      }
-      const media = lines.find(line => line && !line.startsWith('#'));
-      if (!media) return false;
-      const mediaUrl = new URL(media, base).href;
-      let response = await morrowMediaFetch(mediaUrl, {headers:{...headers,Range:'bytes=0-1023'}});
-      if (response.status === 400 || response.status === 416)
-        response = await morrowMediaFetch(mediaUrl, {headers});
-      const contentType = response.headers.get('content-type') || '';
-      return response.ok && !/text\/html|application\/json/i.test(contentType);
-    }
-  } catch (_) { return false; }
-  return false;
-}
-
 async function meguIdentity(id,type,season){
   const ctx=globalThis.MORROW_MEDIA_CONTEXT||{};
   if(type!=='movie'&&Number(season)>1&&!ctx.animeEpisode)return null;
@@ -94,7 +48,11 @@ async function meguResolve(route,identity,ep){try{
   if(source.anilistId&&Number(source.anilistId)!==identity.id||source.episode&&Number(source.episode)!==ep)continue;
   const headers=Object.assign({Referer:MEGU_BASE+'/',Origin:MEGU_BASE},source.headers||{});delete headers.Range;
   const r=await meguFetch(source.source,{headers});if(!r.ok)continue;const body=(await r.text()).trim();if(!body.startsWith('#EXTM3U'))continue;
-  if(!await morrowAccessibleHls(r.url||source.source,headers,body))continue;
+  // Verify the route's returned master playlist once. Deeply fetching the
+  // chosen rendition and a media segment for every route/audio variant made
+  // one title scan issue dozens of extra requests and hit the 45s plugin cap.
+  // Leave final playback verification to the player and label this candidate
+  // as unverified until it is actually opened.
   out.push({provider:'MeguAnimes',name:'MeguAnimes | '+route.name+(source.server!==route.name?' · '+source.server:'')+' ['+route.lang.toUpperCase()+']',title:(identity.title.english||identity.title.romaji)+' · Episode '+ep,url:r.url||source.source,type:'m3u8',quality:'Auto',language:route.lang==='dub'?'en':'ja',headers,subtitles:(source.tracks||[]).filter(t=>t.file&&(t.kind==='captions'||t.kind==='subtitles')).map(t=>({url:new URL(t.file,MEGU_BASE).href,language:t.srclang||t.lang||(/^English/i.test(t.label||'')?'en':'und'),name:t.label||'Subtitles',headers}))});
  }return out;
 }catch(_){return [];}}

@@ -8,16 +8,16 @@ import kotlin.test.assertTrue
 
 class ThemeAccessTest {
     @Test
-    fun memberWithoutSavedThemeDefaultsToGold() {
+    fun memberWithoutSavedThemeDefaultsToCrimson() {
         val entitlements = CosmeticEntitlements(setOf(CosmeticEntitlement.GOLD_THEME))
 
-        assertEquals(AppTheme.GOLD, resolveAppTheme(null, entitlements))
+        assertEquals(AppTheme.CRIMSON, resolveAppTheme(null, entitlements))
     }
 
     @Test
-    fun unavailableSupporterThemeFallsBackToWhite() {
+    fun unavailableSupporterThemeFallsBackToCrimson() {
         assertEquals(
-            AppTheme.WHITE,
+            AppTheme.CRIMSON,
             resolveAppTheme(AppTheme.JADE, CosmeticEntitlements.None),
         )
     }
@@ -39,7 +39,7 @@ class ThemeAccessTest {
 
         assertEquals(AppTheme.CUSTOM, themes.first())
         assertEquals(AppTheme.CUSTOM, resolveAppTheme(AppTheme.CUSTOM, CosmeticEntitlements.None))
-        assertEquals(AppTheme.WHITE, resolveAppTheme(null, CosmeticEntitlements.None))
+        assertEquals(AppTheme.CRIMSON, resolveAppTheme(null, CosmeticEntitlements.None))
     }
 
     @Test

@@ -45,6 +45,10 @@ internal fun selectBestUpdateAsset(
     val updateAssets = assets.filter { asset ->
         selector.fileExtensions.any { extension -> asset.name.endsWith(extension, ignoreCase = true) } ||
             selector.contentTypes.any { it.equals(asset.contentType, ignoreCase = true) }
+    }.filter { asset ->
+        selector.excludedNameFragments.none { asset.name.contains(it, ignoreCase = true) } &&
+            (selector.requiredNameFragments.isEmpty() ||
+                selector.requiredNameFragments.any { asset.name.contains(it, ignoreCase = true) })
     }
     if (updateAssets.isEmpty()) return null
     if (updateAssets.size == 1) return updateAssets.first()

@@ -274,13 +274,15 @@ fun DetailSeriesContent(
                         )
                     }
                     if (compactEpisodes && seasonEpisodes.size > 24) {
-                        seasonEpisodes.drop(episodeStartIndex).take(100).forEach { episode ->
-                            CompactEpisodeRow(
-                                video = episode,
-                                absoluteNumber = meta.absoluteEpisodeNumber(episode.season, episode.episode),
-                                onClick = { onEpisodeClick?.invoke(episode) },
-                            )
-                        }
+                        DetailEpisodeBoxes(
+                            meta = meta,
+                            episodes = seasonEpisodes.drop(episodeStartIndex).take(100),
+                            preferredSeasonNumber = preferredSeasonNumber,
+                            preferredEpisodeNumber = preferredEpisodeNumber,
+                            progressByVideoId = progressByVideoId,
+                            watchedKeys = watchedKeys,
+                            onEpisodeClick = onEpisodeClick,
+                        )
                     } else if (episodeCardStyle == MetaEpisodeCardStyle.Horizontal) {
                         EpisodeHorizontalRow(
                             episodes = seasonEpisodes,
@@ -385,13 +387,15 @@ private fun FlatEpisodeCatalog(
             )
         }
         if (compactEpisodes) {
-            visibleEpisodes.forEach { episode ->
-                CompactEpisodeRow(
-                    video = episode,
-                    absoluteNumber = meta.absoluteEpisodeNumber(episode.season, episode.episode),
-                    onClick = { onEpisodeClick?.invoke(episode) },
-                )
-            }
+            DetailEpisodeBoxes(
+                meta = meta,
+                episodes = visibleEpisodes,
+                preferredSeasonNumber = preferredSeasonNumber,
+                preferredEpisodeNumber = preferredEpisodeNumber,
+                progressByVideoId = progressByVideoId,
+                watchedKeys = watchedKeys,
+                onEpisodeClick = onEpisodeClick,
+            )
         } else if (episodeCardStyle == MetaEpisodeCardStyle.Horizontal) {
             EpisodeHorizontalRow(
                 episodes = visibleEpisodes,
@@ -517,6 +521,44 @@ private fun LongEpisodeControls(
 }
 
 @Composable
+private fun DetailEpisodeBoxes(
+    meta: MetaDetails,
+    episodes: List<MetaVideo>,
+    preferredSeasonNumber: Int?,
+    preferredEpisodeNumber: Int?,
+    progressByVideoId: Map<String, WatchProgressEntry>,
+    watchedKeys: Set<String>,
+    onEpisodeClick: ((MetaVideo) -> Unit)?,
+) {
+    // Filler flags (anime only); loads in the background and recolours the boxes.
+    val fillerKeys by androidx.compose.runtime.produceState(emptySet<String>(), meta.id, meta.videos.size) {
+        value = runCatching { com.nuvio.app.features.anime.animeFillerEpisodeKeys(meta) }.getOrDefault(emptySet())
+    }
+    EpisodeNumberBoxGrid(
+        episodes = episodes,
+        numberOf = { meta.absoluteEpisodeNumber(it.season, it.episode) ?: it.episode },
+        isWatched = { episode ->
+            val videoId = buildPlaybackVideoId(
+                parentMetaId = meta.id,
+                seasonNumber = episode.season,
+                episodeNumber = episode.episode,
+                fallbackVideoId = episode.id,
+            )
+            progressByVideoId[videoId]?.isEffectivelyCompleted == true ||
+                WatchingState.isEpisodeWatched(
+                    watchedKeys = watchedKeys,
+                    metaType = meta.type,
+                    metaId = meta.id,
+                    episode = episode,
+                )
+        },
+        isCurrent = { it.season == preferredSeasonNumber && it.episode == preferredEpisodeNumber },
+        isFiller = { com.nuvio.app.features.anime.animeEpisodeGridKey(it.season, it.episode) in fillerKeys },
+        onClick = { onEpisodeClick?.invoke(it) },
+    )
+}
+
+@Composable
 private fun CompactEpisodeRow(
     video: MetaVideo,
     absoluteNumber: Int?,
@@ -526,7 +568,7 @@ private fun CompactEpisodeRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),

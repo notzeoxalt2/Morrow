@@ -26,6 +26,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
     parentMetaId: String,
     parentMetaType: String,
     contentType: String?,
+    title: String? = null,
     settings: PlayerSettingsUiState,
     currentStreamBingeGroup: String?,
     currentProviderId: String? = null,
@@ -112,6 +113,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             videoId = nextVideo.id,
             season = nextVideo.season,
             episode = nextVideo.episode,
+            title = title,
         )
 
         val installedAddonNames = AddonRepository.uiState.value.addons

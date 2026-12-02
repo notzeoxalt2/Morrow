@@ -32,12 +32,19 @@ enum class NextEpisodeThresholdMode {
 
 @Serializable
 data class IntroDbSegmentsResponse(
+    @SerialName("tvdb_id") val tvdbId: Int? = null,
     @SerialName("imdb_id") val imdbId: String? = null,
+    @SerialName("media_type") val mediaType: String? = null,
+    @SerialName("is_movie") val isMovie: Boolean = false,
     @SerialName("season") val season: Int? = null,
     @SerialName("episode") val episode: Int? = null,
     @SerialName("intro") val intro: IntroDbSegment? = null,
     @SerialName("recap") val recap: IntroDbSegment? = null,
     @SerialName("outro") val outro: IntroDbSegment? = null,
+    @SerialName("post_credits") val postCredits: IntroDbSegment? = null,
+    @SerialName("no_intro") val noIntro: Boolean = false,
+    @SerialName("no_recap") val noRecap: Boolean = false,
+    @SerialName("no_outro") val noOutro: Boolean = false,
 )
 
 @Serializable

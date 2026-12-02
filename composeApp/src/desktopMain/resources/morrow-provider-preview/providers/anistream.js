@@ -22,12 +22,18 @@ async function json(url, options) {
     return payload;
 }
 function detailTitles(d) { return [d.titleEnglish, d.titleRomaji, d.englishTitle, d.romajiTitle, d.title && d.title.english, d.title && d.title.romaji, ...Object.values(d.titles || {})].filter(Boolean); }
+function animeTitleAliases(ctx) {
+    const values=typeof globalThis.morrowAnimeTitleAliases==='function'
+        ? globalThis.morrowAnimeTitleAliases(ctx) : [ctx.animeTitle].filter(Boolean);
+    return [...new Set(values.map(value=>String(value||'').trim()).filter(Boolean))].slice(0,24);
+}
 async function exactDetail(id, mediaType, season) {
     const ctx = context();
     let anilist = Number(ctx.anilistId) || Number((String(id).match(/^anilist:(\d+)$/) || [])[1]);
     const numericId = String(id).replace(/^tmdb:/, '');
     let tmdb = /^\d+$/.test(numericId) ? numericId : null;
     let title = ctx.animeTitle;
+    let aliases = animeTitleAliases(ctx);
     if (!ctx.animeEpisode && mediaType !== 'movie' && Number(season) > 1) return null;
     if (!anilist) {
         let year = null;
@@ -36,18 +42,22 @@ async function exactDetail(id, mediaType, season) {
             if (!key) return null;
             const d = await json('https://api.themoviedb.org/3/' + (mediaType === 'movie' ? 'movie' : 'tv') + '/' + tmdb + '?api_key=' + encodeURIComponent(key));
             title = title || d.name || d.title;
+            aliases = [...new Set([...aliases, d.name, d.title, d.original_name, d.original_title].filter(Boolean))].slice(0,24);
             year = Number(String(d.first_air_date || d.release_date || '').slice(0, 4));
         } else if (!title && !/^(?:tt\d+|[a-z]+:\d+)$/.test(String(id))) title = String(id);
         if (!title) return null;
-        const results = (await json(catalogOrigin + '/api/anime/search?q=' + encodeURIComponent(title))).results || [];
-        let matches = results.filter(r => {
-            const names = typeof r.title === 'object' ? Object.values(r.title || {}) : [r.title, r.name];
-            const format = String(r.type || r.format || '').toUpperCase();
-            return names.some(t => norm(t) === norm(title)) && (mediaType === 'movie' ? format === 'MOVIE' : format !== 'MOVIE');
-        });
-        if (matches.length > 1 && year) matches = matches.filter(r => Number(r.releaseDate) === year);
-        if (matches.length !== 1) return null;
-        anilist = Number(matches[0].id);
+        aliases = [...new Set([title, ...aliases])].slice(0,24);
+        for (const candidate of aliases) {
+            const results = (await json(catalogOrigin + '/api/anime/search?q=' + encodeURIComponent(candidate))).results || [];
+            let matches = results.filter(r => {
+                const names = typeof r.title === 'object' ? Object.values(r.title || {}) : [r.title, r.name];
+                const format = String(r.type || r.format || '').toUpperCase();
+                return names.some(t => norm(t) === norm(candidate)) && (mediaType === 'movie' ? format === 'MOVIE' : format !== 'MOVIE');
+            });
+            if (matches.length > 1 && year) matches = matches.filter(r => Number(r.releaseDate) === year);
+            if (matches.length === 1) { anilist = Number(matches[0].id); break; }
+        }
+        if (!anilist) return null;
     }
     if (!Number.isInteger(anilist) || anilist <= 0) return null;
     let detail;
@@ -60,7 +70,7 @@ async function exactDetail(id, mediaType, season) {
     } else detail = (await json(catalogOrigin + '/api/anime/' + anilist)).data;
     if (!detail || Number(detail.anilistId) !== anilist || !detail.id) return null;
     if (tmdb && !ctx.anilistId && String(detail.tmdbId) !== tmdb) return null;
-    if (title && !ctx.anilistId && !detailTitles(detail).some(t => norm(t) === norm(title))) return null;
+    if (title && !ctx.anilistId && !detailTitles(detail).some(t => aliases.some(alias => norm(t) === norm(alias)))) return null;
     const isMovie = String(detail.format || detail.type || '').toUpperCase() === 'MOVIE';
     if ((mediaType === 'movie') !== isMovie) return null;
     return detail;

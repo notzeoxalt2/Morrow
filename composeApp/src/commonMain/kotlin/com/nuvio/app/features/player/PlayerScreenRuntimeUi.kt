@@ -11,8 +11,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.layout.onSizeChanged
 import co.touchlab.kermit.Logger
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
@@ -33,6 +39,7 @@ import com.nuvio.app.features.streams.AddonStreamGroup
 import com.nuvio.app.features.streams.StreamBadgeSettingsRepository
 import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.isSelectableForPlayback
+import com.nuvio.app.features.streams.rememberStreamSizeLabelFormat
 import com.nuvio.app.features.watchprogress.buildPlaybackVideoId
 import com.nuvio.app.features.watching.application.WatchingState
 import com.nuvio.app.isDesktop
@@ -200,20 +207,87 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
             stringResource(Res.string.player_episode_recap)
         null -> ""
     }
+    val episodeClassificationIsFiller =
+        activeEpisodeClassification == com.nuvio.app.features.anime.AnimeEpisodeClassification.Filler
     val allFilterLabel = stringResource(Res.string.collections_tab_all)
     val playingLabel = stringResource(Res.string.compose_player_playing)
-    val sourceFilters = buildPlayerControlFilters(
-        allLabel = allFilterLabel,
-        selectedFilter = null,
-    )
-    val sourceItems = buildPlayerControlSourceItems()
-    val episodeItems = buildPlayerControlEpisodeItems()
+    val sourceFilters = remember(sourceStreamsState.groups, allFilterLabel) {
+        buildPlayerControlFilters(
+            allLabel = allFilterLabel,
+            selectedFilter = null,
+        )
+    }
+    val canResolveDebridLinks = DebridSettingsRepository.uiState.value.canResolvePlayableLinks
+    val streamBadgeSettings = StreamBadgeSettingsRepository.uiState.value
+    val streamSizeLabelFormat = rememberStreamSizeLabelFormat()
+    val sourceItems = remember(
+        sourceStreamsState.groups,
+        canResolveDebridLinks,
+        streamBadgeSettings.showFileSizeBadges,
+        streamBadgeSettings.showAddonLogo,
+        streamBadgeSettings.badgePlacement,
+        activeSourceIdentityKey,
+        activeSourceUrl,
+        activeTorrentInfoHash,
+        streamSizeLabelFormat,
+    ) {
+        buildPlayerControlSourceItems(
+            groups = sourceStreamsState.groups,
+            canResolveDebrid = canResolveDebridLinks,
+            showFileSizeBadges = streamBadgeSettings.showFileSizeBadges,
+            showAddonLogo = streamBadgeSettings.showAddonLogo,
+            badgePlacement = streamBadgeSettings.badgePlacement.name,
+            activeSourceIdentityKey = activeSourceIdentityKey,
+            activeSourceUrl = activeSourceUrl,
+            activeTorrentInfoHash = activeTorrentInfoHash,
+            sizeLabelFormat = streamSizeLabelFormat,
+        )
+    }
+    val episodeItems = remember(
+        playerMetaVideos,
+        watchProgressUiState.byVideoId,
+        watchedUiState.watchedKeys,
+        parentMetaType,
+        parentMetaId,
+        activeSeasonNumber,
+        activeEpisodeNumber,
+        fillerEpisodeKeys,
+    ) {
+        buildPlayerControlEpisodeItems(
+            videos = playerMetaVideos,
+            watchProgressByVideoId = watchProgressUiState.byVideoId,
+            watchedKeys = watchedUiState.watchedKeys,
+            parentMetaType = parentMetaType,
+            parentMetaId = parentMetaId,
+            activeSeasonNumber = activeSeasonNumber,
+            activeEpisodeNumber = activeEpisodeNumber,
+            fillerEpisodeKeys = fillerEpisodeKeys,
+        )
+    }
     val episodeSeasons = buildPlayerControlSeasonItems(episodeItems)
-    val episodeStreamFilters = buildPlayerControlEpisodeStreamFilters(
-        allLabel = allFilterLabel,
-        selectedFilter = null,
-    )
-    val episodeStreamItems = buildPlayerControlEpisodeStreamItems()
+    val episodeStreamFilters = remember(episodeStreamsRepoState.groups, allFilterLabel) {
+        buildPlayerControlEpisodeStreamFilters(
+            allLabel = allFilterLabel,
+            selectedFilter = null,
+        )
+    }
+    val episodeStreamItems = remember(
+        episodeStreamsRepoState.groups,
+        canResolveDebridLinks,
+        streamBadgeSettings.showFileSizeBadges,
+        streamBadgeSettings.showAddonLogo,
+        streamBadgeSettings.badgePlacement,
+        streamSizeLabelFormat,
+    ) {
+        buildPlayerControlEpisodeStreamItems(
+            groups = episodeStreamsRepoState.groups,
+            canResolveDebrid = canResolveDebridLinks,
+            showFileSizeBadges = streamBadgeSettings.showFileSizeBadges,
+            showAddonLogo = streamBadgeSettings.showAddonLogo,
+            badgePlacement = streamBadgeSettings.badgePlacement.name,
+            sizeLabelFormat = streamSizeLabelFormat,
+        )
+    }
     val playerControlAddonSubtitles = buildPlayerControlAddonSubtitleItems()
     val playerControlSubtitleSelection = buildPlayerControlSubtitleSelection()
     val playerControlAutoSyncCues = buildPlayerControlSubtitleCueItems()
@@ -247,9 +321,13 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
             )
         else -> ""
     }
-    val playerControlsState = PlayerControlsState(
+    // Only the desktop (WebView) controls read this large state; building it every
+    // position tick on phones/TV (~100 string lookups) made the player lag.
+    val playerControlsState = if (!com.nuvio.app.isDesktop) EmptyPlayerControlsState else PlayerControlsState(
         title = title,
         episodeText = episodeText,
+        episodeClassificationLabel = episodeClassificationLabel,
+        episodeClassificationIsFiller = episodeClassificationIsFiller,
         streamTitle = activeStreamTitle,
         providerName = activeProviderName,
         pauseOverlayWatchingLabel = stringResource(Res.string.compose_player_youre_watching),
@@ -263,7 +341,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
         pauseOverlayDescription = (activePauseDescription ?: activeStreamSubtitle).orEmpty(),
         resizeModeLabel = stringResource(resizeMode.labelRes),
         playbackSpeedLabel = formatPlaybackSpeedLabel(playbackSnapshot.playbackSpeed),
-        subtitlesLabel = stringResource(Res.string.compose_player_subs),
+        subtitlesLabel = stringResource(Res.string.compose_player_audio_subtitles),
         audioLabel = stringResource(Res.string.compose_player_audio),
         sourcesLabel = (sourceItems.firstOrNull { it.isCurrent }?.label ?: activeStreamTitle)?.let { t ->
             when {
@@ -379,6 +457,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
             playerSettingsUiState.introDbApiKey.isNotBlank() &&
             !activeSubmitIntroImdbId().isNullOrBlank(),
         showVideoSettings = isIos,
+        videoQualityId = videoQuality.id,
         showSources = activeVideoId != null || sourceItems.isNotEmpty() || episodeStreamItems.isNotEmpty(),
         showEpisodes = isSeries,
         showExternalPlayer = args.onOpenInExternalPlayer != null,
@@ -448,7 +527,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
         nextEpisodeThumbnail = nextEpisodeForControls?.thumbnail.orEmpty(),
         nextEpisodeStatus = nextEpisodeStatus,
         nextEpisodeActionLabel = if (nextEpisodeForControls?.hasAired == true) {
-            stringResource(Res.string.detail_btn_play)
+            stringResource(Res.string.player_next_episode)
         } else {
             stringResource(Res.string.player_next_episode_unaired)
         },
@@ -457,9 +536,30 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
     val gestureCallbacks = rememberSurfaceGestureCallbacks()
     val playbackGesturesEnabled = initialLoadCompleted && errorMessage == null
 
+    // Netflix TV remote behaviour: while the controls are hidden the player
+    // surface holds focus, so any D-pad press brings the controls back,
+    // Left/Right seek 10 s and OK pauses. Media keys always work.
+    val tvRemoteFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(controlsVisible) {
+        if (com.nuvio.app.isTv && !controlsVisible) {
+            kotlinx.coroutines.delay(50)
+            runCatching { tvRemoteFocus.requestFocus() }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .then(
+                if (com.nuvio.app.isTv) {
+                    Modifier
+                        .focusRequester(tvRemoteFocus)
+                        .onPreviewKeyEvent { event -> handleTvRemoteKey(event) }
+                        .focusable()
+                } else {
+                    Modifier
+                },
+            )
             .onSizeChanged { layoutSize = it }
             .playerSurfaceTapGestures(
                 layoutSize = layoutSize,
@@ -531,7 +631,6 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
                 onSnapshot = { snapshot ->
                     if (surfaceSource?.sourceUrl != activeSourceUrl) return@PlatformPlayerSurface
                     playbackSnapshot = snapshot
-                    refreshAudioTracksIfChanged()
                     if (!snapshot.isLoading) initialLoadCompleted = true
                     if (snapshot.isEnded) {
                         shouldPlay = false
@@ -576,6 +675,7 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
                 displayedPositionMs = displayedPositionMs,
                 isEpisode = isEpisode,
                 episodeClassificationLabel = episodeClassificationLabel,
+                episodeClassificationIsFiller = episodeClassificationIsFiller,
             )
         }
         RenderPlaybackOverlays(
@@ -616,6 +716,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
     displayedPositionMs: Long,
     isEpisode: Boolean,
     episodeClassificationLabel: String,
+    episodeClassificationIsFiller: Boolean,
 ) {
     val isInPip = rememberIsInPictureInPicture()
     AnimatedVisibility(
@@ -631,6 +732,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             episodeNumber = activeEpisodeNumber,
             episodeTitle = activeEpisodeTitle,
             episodeClassificationLabel = episodeClassificationLabel,
+            episodeClassificationIsFiller = episodeClassificationIsFiller,
             playbackSnapshot = playbackSnapshot,
             displayedPositionMs = displayedPositionMs,
             metrics = metrics,
@@ -645,14 +747,10 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             onSeekBack = { seekBy(-10_000L) },
             onSeekForward = { seekBy(10_000L) },
             onResizeModeClick = { cycleResizeMode() },
-            onSpeedClick = { cyclePlaybackSpeed() },
+            onSpeedClick = { showSpeedPanel = true },
             onSubtitleClick = {
                 refreshTracks()
-                if (isDesktop) showQuickTracksModal = true else showSubtitleModal = true
-            },
-            onAudioClick = {
-                refreshTracks()
-                if (isDesktop) showQuickTracksModal = true else showAudioModal = true
+                showQuickTracksModal = true
             },
             videoQuality = videoQuality,
             onQualityClick = {
@@ -669,6 +767,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             },
             onSourcesClick = if (activeVideoId != null) { { openSourcesPanel() } } else null,
             onEpisodesClick = if (isSeries) { { openEpisodesPanel() } } else null,
+            onNextEpisodeClick = if (nextEpisodeInfo?.hasAired == true) { { playNextEpisode() } } else null,
             onOpenInExternalPlayer = args.onOpenInExternalPlayer?.let { openExternal ->
                 {
                     val loadedSubtitles = addonSubtitles
@@ -719,6 +818,7 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                 isScrubbingTimeline = false
                 scrubbingPositionMs = null
                 playerController?.seekTo(positionMs)
+                showOptimisticSeekPosition(positionMs)
                 scheduleProgressSyncAfterSeek()
             },
             horizontalSafePadding = horizontalSafePadding,
@@ -829,11 +929,11 @@ private fun PlayerScreenRuntime.handlePlayerControlsAction(action: PlayerControl
         PlayerControlsAction.Speed -> cyclePlaybackSpeed()
         PlayerControlsAction.Subtitles -> {
             refreshTracks()
-            if (isDesktop) showQuickTracksModal = true else showSubtitleModal = true
+            showQuickTracksModal = true
         }
         PlayerControlsAction.Audio -> {
             refreshTracks()
-            if (isDesktop) showQuickTracksModal = true else showAudioModal = true
+            showQuickTracksModal = true
         }
         PlayerControlsAction.Sources -> {
             prepareSourcesForPlayerControls()
@@ -896,6 +996,10 @@ private fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: D
         }
         "reloadSources" -> {
             prepareSourcesForPlayerControls(forceRefresh = true)
+        }
+        "selectVideoQuality" -> {
+            val quality = VideoQuality.entries.getOrNull(value.toInt()) ?: return true
+            selectVideoQuality(quality)
         }
         "selectSource" -> {
             val streams = sourceStreamsState.groups.flatMap { it.streams }
@@ -1124,6 +1228,7 @@ private fun PlayerScreenRuntime.prepareSourcesForPlayerControls(forceRefresh: Bo
         videoId = vid,
         season = activeSeasonNumber,
         episode = activeEpisodeNumber,
+        title = title,
         forceRefresh = forceRefresh,
     )
 }
@@ -1159,6 +1264,7 @@ private fun PlayerScreenRuntime.requestEpisodeStreamsForPlayerControls(
         videoId = episode.id,
         season = episode.season,
         episode = episode.episode,
+        title = title,
         forceRefresh = forceRefresh,
     )
     episodeStreamsPanelState = EpisodeStreamsPanelState(showStreams = true, selectedEpisode = episode)
@@ -1242,6 +1348,7 @@ private fun PlayerScreenRuntime.handlePlayerControlsScrubFinished(positionMs: Lo
     isScrubbingTimeline = false
     scrubbingPositionMs = null
     playerController?.seekTo(positionMs)
+    showOptimisticSeekPosition(positionMs)
     scheduleProgressSyncAfterSeek()
 }
 
@@ -1320,14 +1427,17 @@ private fun PlayerScreenRuntime.buildPlayerControlEpisodeStreamFilters(
         selectedFilter = selectedFilter,
     )
 
-@Composable
-private fun PlayerScreenRuntime.buildPlayerControlSourceItems(): List<PlayerControlSourceItem> {
-    val canResolveDebrid = DebridSettingsRepository.uiState.value.canResolvePlayableLinks
-    val streamBadgeState = StreamBadgeSettingsRepository.uiState.value
-    val showFileSizeBadges = streamBadgeState.showFileSizeBadges
-    val showAddonLogo = streamBadgeState.showAddonLogo
-    val badgePlacement = streamBadgeState.badgePlacement.name
-    return sourceStreamsState.groups.flatMap { group ->
+private fun buildPlayerControlSourceItems(
+    groups: List<AddonStreamGroup>,
+    canResolveDebrid: Boolean,
+    showFileSizeBadges: Boolean,
+    showAddonLogo: Boolean,
+    badgePlacement: String,
+    activeSourceIdentityKey: String?,
+    activeSourceUrl: String?,
+    activeTorrentInfoHash: String?,
+    sizeLabelFormat: (String) -> String,
+): List<PlayerControlSourceItem> = groups.flatMap { group ->
         group.streams.map { stream -> group.addonId to stream }
     }.mapIndexed { index, (filterId, stream) ->
         PlayerControlSourceItem(
@@ -1338,7 +1448,12 @@ private fun PlayerScreenRuntime.buildPlayerControlSourceItems(): List<PlayerCont
             addonName = stream.addonName,
             addonLogo = stream.addonLogo.orEmpty(),
             showAddonLogo = showAddonLogo,
-            isCurrent = isCurrentPlayerControlStream(stream),
+            isCurrent = isCurrentPlayerControlStream(
+                stream = stream,
+                activeSourceIdentityKey = activeSourceIdentityKey,
+                activeSourceUrl = activeSourceUrl,
+                activeTorrentInfoHash = activeTorrentInfoHash,
+            ),
             isEnabled = stream.isSelectableForPlayback(canResolveDebrid),
             badges = stream.badges.map {
                 PlayerControlSourceBadgeItem(
@@ -1349,20 +1464,23 @@ private fun PlayerScreenRuntime.buildPlayerControlSourceItems(): List<PlayerCont
                     borderColor = it.borderColor,
                 )
             },
-            formattedSize = if (showFileSizeBadges) formatStreamVideoSize(stream.behaviorHints.videoSize) else "",
+            formattedSize = if (showFileSizeBadges) {
+                formatStreamVideoSize(stream.behaviorHints.videoSize, sizeLabelFormat)
+            } else {
+                ""
+            },
             badgePlacement = badgePlacement,
         )
     }
-}
 
-@Composable
-private fun PlayerScreenRuntime.buildPlayerControlEpisodeStreamItems(): List<PlayerControlSourceItem> {
-    val canResolveDebrid = DebridSettingsRepository.uiState.value.canResolvePlayableLinks
-    val streamBadgeState = StreamBadgeSettingsRepository.uiState.value
-    val showFileSizeBadges = streamBadgeState.showFileSizeBadges
-    val showAddonLogo = streamBadgeState.showAddonLogo
-    val badgePlacement = streamBadgeState.badgePlacement.name
-    return episodeStreamsRepoState.groups.flatMap { group ->
+private fun buildPlayerControlEpisodeStreamItems(
+    groups: List<AddonStreamGroup>,
+    canResolveDebrid: Boolean,
+    showFileSizeBadges: Boolean,
+    showAddonLogo: Boolean,
+    badgePlacement: String,
+    sizeLabelFormat: (String) -> String,
+): List<PlayerControlSourceItem> = groups.flatMap { group ->
         group.streams.map { stream -> group.addonId to stream }
     }.mapIndexed { index, (filterId, stream) ->
         PlayerControlSourceItem(
@@ -1384,14 +1502,16 @@ private fun PlayerScreenRuntime.buildPlayerControlEpisodeStreamItems(): List<Pla
                     borderColor = it.borderColor,
                 )
             },
-            formattedSize = if (showFileSizeBadges) formatStreamVideoSize(stream.behaviorHints.videoSize) else "",
+            formattedSize = if (showFileSizeBadges) {
+                formatStreamVideoSize(stream.behaviorHints.videoSize, sizeLabelFormat)
+            } else {
+                ""
+            },
             badgePlacement = badgePlacement,
         )
     }
-}
 
-@Composable
-private fun formatStreamVideoSize(bytes: Long?): String {
+private fun formatStreamVideoSize(bytes: Long?, sizeLabelFormat: (String) -> String): String {
     if (bytes == null || bytes <= 0L) return ""
     val gib = bytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
     val sizeLabel = if (gib >= 1.0) {
@@ -1401,10 +1521,15 @@ private fun formatStreamVideoSize(bytes: Long?): String {
         val mib = bytes.toDouble() / (1024.0 * 1024.0)
         "${kotlin.math.round(mib).toInt()} ${localizedByteUnit("MB")}"
     }
-    return stringResource(Res.string.streams_size, sizeLabel)
+    return sizeLabelFormat(sizeLabel)
 }
 
-private fun PlayerScreenRuntime.isCurrentPlayerControlStream(stream: StreamItem): Boolean {
+private fun isCurrentPlayerControlStream(
+    stream: StreamItem,
+    activeSourceIdentityKey: String?,
+    activeSourceUrl: String?,
+    activeTorrentInfoHash: String?,
+): Boolean {
     val activeKey = activeSourceIdentityKey
     val streamKey = stream.playerSourceIdentityKey()
     if (activeKey != null) {
@@ -1548,10 +1673,18 @@ private fun formatPlayerControlsCueTimestamp(timeMs: Long): String {
     return "${minutes}:${seconds.toString().padStart(2, '0')}"
 }
 
-@Composable
-private fun PlayerScreenRuntime.buildPlayerControlEpisodeItems(): List<PlayerControlEpisodeItem> {
+private fun buildPlayerControlEpisodeItems(
+    videos: List<MetaVideo>,
+    watchProgressByVideoId: Map<String, com.nuvio.app.features.watchprogress.WatchProgressEntry>,
+    watchedKeys: Set<String>,
+    parentMetaType: String,
+    parentMetaId: String,
+    activeSeasonNumber: Int?,
+    activeEpisodeNumber: Int?,
+    fillerEpisodeKeys: Set<String> = emptySet(),
+): List<PlayerControlEpisodeItem> {
     val items = mutableListOf<PlayerControlEpisodeItem>()
-    for ((index, video) in playerMetaVideos.withIndex()) {
+    for ((index, video) in videos.withIndex()) {
         if (video.season == null && video.episode == null) continue
         val episodeVideoId = buildPlaybackVideoId(
             parentMetaId = parentMetaId,
@@ -1559,9 +1692,9 @@ private fun PlayerScreenRuntime.buildPlayerControlEpisodeItems(): List<PlayerCon
             episodeNumber = video.episode,
             fallbackVideoId = video.id,
         )
-        val isWatched = watchProgressUiState.byVideoId[episodeVideoId]?.isEffectivelyCompleted == true ||
+        val isWatched = watchProgressByVideoId[episodeVideoId]?.isEffectivelyCompleted == true ||
             WatchingState.isEpisodeWatched(
-                watchedKeys = watchedUiState.watchedKeys,
+                watchedKeys = watchedKeys,
                 metaType = parentMetaType,
                 metaId = parentMetaId,
                 episode = video,
@@ -1571,7 +1704,11 @@ private fun PlayerScreenRuntime.buildPlayerControlEpisodeItems(): List<PlayerCon
                 index = index,
                 id = video.id,
                 title = video.title,
-                code = video.playerControlsEpisodeCode(),
+                code = when {
+                    video.season != null && video.episode != null -> "S${video.season}E${video.episode}"
+                    video.episode != null -> "E${video.episode}"
+                    else -> ""
+                },
                 overview = video.overview.orEmpty(),
                 thumbnail = video.thumbnail.orEmpty(),
                 released = video.released
@@ -1582,6 +1719,7 @@ private fun PlayerScreenRuntime.buildPlayerControlEpisodeItems(): List<PlayerCon
                 episode = video.episode ?: 0,
                 isCurrent = video.season == activeSeasonNumber && video.episode == activeEpisodeNumber,
                 isWatched = isWatched,
+                isFiller = com.nuvio.app.features.anime.animeEpisodeGridKey(video.season, video.episode) in fillerEpisodeKeys,
             ),
         )
     }
@@ -1592,11 +1730,13 @@ private fun PlayerScreenRuntime.buildPlayerControlEpisodeItems(): List<PlayerCon
 private fun PlayerScreenRuntime.buildPlayerControlSeasonItems(
     episodes: List<PlayerControlEpisodeItem>,
 ): List<PlayerControlSeasonItem> {
-    val availableSeasons = episodes
-        .map { it.season }
-        .distinct()
-        .let { seasons ->
-            seasons.filter { it > 0 }.sorted() + seasons.filter { it == 0 }
+    val availableSeasons = remember(episodes) {
+        episodes
+            .map { it.season }
+            .distinct()
+            .let { seasons ->
+                seasons.filter { it > 0 }.sorted() + seasons.filter { it == 0 }
+            }
         }
     val items = mutableListOf<PlayerControlSeasonItem>()
     for (season in availableSeasons) {
@@ -1670,16 +1810,18 @@ private fun BoxScope.RenderPlaybackOverlays(
             pausedOverlayVisible = pausedOverlayVisible,
             activeSkipInterval = activeSkipInterval.takeUnless { isDesktop },
             skipIntervalDismissed = skipIntervalDismissed,
-            controlsVisible = controlsVisible,
             onSkipInterval = { interval ->
                 val rawMs = (interval.endTime * 1000.0).toLong()
                 val durationMs = playbackSnapshot.durationMs
                 val seekMs = if (durationMs > 0L) rawMs.coerceAtMost(durationMs - 1) else rawMs
-                playerController?.seekTo(seekMs)
-                scheduleProgressSyncAfterSeek()
-                skipIntervalDismissed = true
+                playerController?.let { controller ->
+                    val wasPlaying = playbackSnapshot.isPlaying
+                    controller.seekTo(seekMs)
+                    if (wasPlaying) controller.play()
+                    scheduleProgressSyncAfterSeek()
+                    skipIntervalDismissed = true
+                }
             },
-            onDismissSkipInterval = { skipIntervalDismissed = true },
             sliderEdgePadding = sliderEdgePadding,
             overlayBottomPadding = overlayBottomPadding,
             isSeries = isSeries,
@@ -1709,6 +1851,16 @@ private fun BoxScope.RenderPlaybackOverlays(
 
 @Composable
 private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
+    NetflixSpeedPanel(
+        visible = showSpeedPanel,
+        currentSpeed = playbackSnapshot.playbackSpeed,
+        onSpeedSelected = { speed ->
+            playerController?.setPlaybackSpeed(speed)
+            playbackSnapshot = playbackSnapshot.copy(playbackSpeed = speed)
+            showSpeedPanel = false
+        },
+        onDismiss = { showSpeedPanel = false },
+    )
     PlayerScreenModalHosts(
         pendingP2pSwitch = pendingP2pSwitch,
         onPendingP2pSwitchChanged = { pendingP2pSwitch = it },
@@ -1805,6 +1957,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
                     videoId = vid,
                     season = activeSeasonNumber,
                     episode = activeEpisodeNumber,
+                    title = title,
                     forceRefresh = true,
                 )
             }
@@ -1839,6 +1992,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
                 videoId = episode.id,
                 season = episode.season,
                 episode = episode.episode,
+                title = title,
             )
             episodeStreamsPanelState = EpisodeStreamsPanelState(showStreams = true, selectedEpisode = episode)
         },
@@ -1856,6 +2010,7 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
                     videoId = episode.id,
                     season = episode.season,
                     episode = episode.episode,
+                    title = title,
                     forceRefresh = true,
                 )
             }
@@ -1888,3 +2043,33 @@ private fun PlayerScreenRuntime.RenderPlayerModals(displayedPositionMs: Long) {
         },
     )
 }
+
+/** Remote keys on TV (see the player surface above). Returns true when consumed. */
+private fun PlayerScreenRuntime.handleTvRemoteKey(event: androidx.compose.ui.input.key.KeyEvent): Boolean {
+    if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return false
+    if (playerControlsLocked) return false
+    val key = event.key
+    when (key) {
+        androidx.compose.ui.input.key.Key.MediaPlayPause, androidx.compose.ui.input.key.Key.MediaPlay,
+        androidx.compose.ui.input.key.Key.MediaPause -> { togglePlayback(); return true }
+        androidx.compose.ui.input.key.Key.MediaFastForward -> { seekBy(30_000L); return true }
+        androidx.compose.ui.input.key.Key.MediaRewind -> { seekBy(-30_000L); return true }
+    }
+    if (controlsVisible) {
+        // Controls are up: let focus move between buttons, but keep them visible.
+        controlsActivityTick++
+        return false
+    }
+    return when (key) {
+        androidx.compose.ui.input.key.Key.DirectionLeft -> { seekBy(-10_000L); controlsVisible = true; true }
+        androidx.compose.ui.input.key.Key.DirectionRight -> { seekBy(10_000L); controlsVisible = true; true }
+        androidx.compose.ui.input.key.Key.DirectionCenter, androidx.compose.ui.input.key.Key.Enter,
+        androidx.compose.ui.input.key.Key.NumPadEnter -> { togglePlayback(); controlsVisible = true; true }
+        androidx.compose.ui.input.key.Key.DirectionUp, androidx.compose.ui.input.key.Key.DirectionDown -> {
+            controlsVisible = true; true
+        }
+        else -> false
+    }
+}
+
+private val EmptyPlayerControlsState = PlayerControlsState()

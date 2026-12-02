@@ -65,6 +65,7 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import androidx.media3.ui.CaptionStyleCompat
 import com.nuvio.app.R
+import com.nuvio.app.isLowEndDevice
 import com.nuvio.app.features.streams.normalizeStreamType
 import `is`.xyz.mpv.BaseMPVView
 import `is`.xyz.mpv.MPV
@@ -390,12 +391,15 @@ private fun ExoPlayerSurface(
         }
 
         val loadControl = DefaultLoadControl.Builder()
-            .setTargetBufferBytes(100 * 1024 * 1024)
+            // Keep the player responsive on lower-memory phones while retaining Media3's
+            // normal adaptive buffer window for network variation.
+            .setTargetBufferBytes(if (isLowEndDevice) 32 * MIB else 50 * MIB)
             .setBufferDurationsMs(
-                15_000,
-                70_000,
+                if (isLowEndDevice) 10_000 else 15_000,
+                if (isLowEndDevice) 50_000 else 70_000,
                 DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
-                5_000
+                // Resume quickly after a stall instead of waiting for 5 s of buffer.
+                2_500,
             )
             .build()
 
@@ -960,9 +964,25 @@ private fun ExoPlayerSurface(
     }
 
     LaunchedEffect(exoPlayer) {
+        var lastSessionSync: PlayerPlaybackSnapshot? = null
         while (isActive) {
-            dispatchExoPlayerSnapshot()
-            delay(250L)
+            val snapshot = exoPlayer.snapshot()
+            latestOnSnapshot.value(snapshot)
+            // The media session extrapolates position itself; only re-sync it when the
+            // play state changes or the position jumps (seek), not on every tick.
+            val previous = lastSessionSync
+            val expectedPosition = previous?.let { it.positionMs + (500L * it.playbackSpeed).toLong() }
+            if (previous == null ||
+                previous.isPlaying != snapshot.isPlaying ||
+                previous.isLoading != snapshot.isLoading ||
+                previous.playbackSpeed != snapshot.playbackSpeed ||
+                previous.durationMs != snapshot.durationMs ||
+                kotlin.math.abs(snapshot.positionMs - (expectedPosition ?: 0L)) > 2_000L
+            ) {
+                nowPlayingController.syncPlayback(snapshot)
+            }
+            lastSessionSync = snapshot
+            delay(500L)
         }
     }
 
@@ -1255,7 +1275,7 @@ private fun LibmpvPlayerSurface(
             latestOnSnapshot.value(snapshot)
             nowPlayingController?.syncPlayback(snapshot)
             view.keepScreenOn = snapshot.isPlaying || snapshot.isLoading
-            delay(250L)
+            delay(500L)
         }
     }
 
@@ -1332,7 +1352,7 @@ private class NuvioLibmpvView(
         mpv.setOptionString("tls-verify", "yes")
         mpv.setOptionString("tls-ca-file", "${context.filesDir.path}/cacert.pem")
         mpv.setOptionString("demuxer-max-bytes", "${libmpvCacheBytes()}").logIfMpvError("demuxer-max-bytes")
-        mpv.setOptionString("demuxer-max-back-bytes", "${libmpvCacheBytes()}").logIfMpvError("demuxer-max-back-bytes")
+        mpv.setOptionString("demuxer-max-back-bytes", "${libmpvBackCacheBytes()}").logIfMpvError("demuxer-max-back-bytes")
         mpv.setOptionString("vd-lavc-film-grain", "cpu")
         mpv.setOptionString("hls-bitrate", "max")
         mpv.setOptionString("ytdl-format", "bestvideo+bestaudio/best")
@@ -1759,8 +1779,18 @@ private data class LibmpvTrack(
     val isForced: Boolean,
 )
 
-private fun libmpvCacheBytes(): Int =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) 64 * 1024 * 1024 else 32 * 1024 * 1024
+private const val MIB = 1024 * 1024
+
+private fun libmpvCacheBytes(): Int = when {
+    isLowEndDevice -> 32 * MIB
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 -> 64 * MIB
+    else -> 32 * MIB
+}
+
+private fun libmpvBackCacheBytes(): Int = when {
+    isLowEndDevice -> 8 * MIB
+    else -> libmpvCacheBytes()
+}
 
 private fun Int.logIfMpvError(option: String) {
     if (this < 0) Log.w(TAG, "libmpv option failed: $option status=$this")

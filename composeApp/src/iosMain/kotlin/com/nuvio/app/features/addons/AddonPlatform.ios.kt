@@ -3,6 +3,7 @@ package com.nuvio.app.features.addons
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.accept
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -25,6 +26,9 @@ import platform.Foundation.NSUserDefaults
 actual object AddonStorage {
     private const val addonUrlsKey = "installed_manifest_urls"
     private const val addonEnabledStatesKey = "installed_manifest_enabled_states"
+
+    actual fun hasInstalledAddonUrls(profileId: Int): Boolean =
+        NSUserDefaults.standardUserDefaults.objectForKey("${addonUrlsKey}_$profileId") != null
 
     actual fun loadInstalledAddonUrls(profileId: Int): List<String> =
         NSUserDefaults.standardUserDefaults
@@ -80,10 +84,17 @@ private val addonHttpClient = HttpClient(Darwin) {
     expectSuccess = false
 }
 
-actual suspend fun httpGetText(url: String): String =
+actual suspend fun httpGetText(url: String, timeoutMillis: Long?): String =
     addonHttpClient
         .get(url) {
             accept(ContentType.Application.Json)
+            timeoutMillis?.takeIf { it > 0L }?.let { requestTimeout ->
+                timeout {
+                    requestTimeoutMillis = requestTimeout
+                    connectTimeoutMillis = requestTimeout
+                    socketTimeoutMillis = requestTimeout
+                }
+            }
         }
         .let { response ->
             val payload = response.bodyAsText()
@@ -117,12 +128,20 @@ actual suspend fun httpPostJson(url: String, body: String): String =
 actual suspend fun httpGetTextWithHeaders(
     url: String,
     headers: Map<String, String>,
+    timeoutMillis: Long?,
 ): String =
     addonHttpClient
         .get(url) {
             accept(ContentType.Application.Json)
             headers.forEach { (key, value) ->
                 header(key, value)
+            }
+            timeoutMillis?.takeIf { it > 0L }?.let { requestTimeout ->
+                timeout {
+                    requestTimeoutMillis = requestTimeout
+                    connectTimeoutMillis = requestTimeout
+                    socketTimeoutMillis = requestTimeout
+                }
             }
         }
         .let { response ->

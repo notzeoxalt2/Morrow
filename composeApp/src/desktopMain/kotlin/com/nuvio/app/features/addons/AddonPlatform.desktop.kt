@@ -24,10 +24,14 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 internal actual object AddonStorage {
     private val store = DesktopStorage.store("nuvio_addons")
     private val json = Json { ignoreUnknownKeys = true }
+
+    actual fun hasInstalledAddonUrls(profileId: Int): Boolean =
+        store.getString("installed_addon_urls_$profileId") != null
 
     actual fun loadInstalledAddonUrls(profileId: Int): List<String> =
         store.getString("installed_addon_urls_$profileId")
@@ -50,6 +54,8 @@ internal actual object AddonStorage {
 
 private val desktopHttpClient = OkHttpClient.Builder()
     .dns(DesktopIPv4FirstDns())
+    // Default OkHttp allows 5 parallel calls per host; dozens of providers share TMDB/AniList.
+    .dispatcher(okhttp3.Dispatcher().apply { maxRequests = 192; maxRequestsPerHost = 24 })
     .connectTimeout(60, TimeUnit.SECONDS)
     .readTimeout(60, TimeUnit.SECONDS)
     .writeTimeout(60, TimeUnit.SECONDS)
@@ -59,11 +65,12 @@ private val desktopHttpClient = OkHttpClient.Builder()
 
 private const val truncationSuffix = "\n...[truncated]"
 
-actual suspend fun httpGetText(url: String): String =
+actual suspend fun httpGetText(url: String, timeoutMillis: Long?): String =
     executeTextRequest(
         method = "GET",
         url = url,
         headers = mapOf("Accept" to "application/json"),
+        timeoutMillis = timeoutMillis,
     )
 
 actual suspend fun httpPostJson(url: String, body: String): String =
@@ -80,11 +87,13 @@ actual suspend fun httpPostJson(url: String, body: String): String =
 actual suspend fun httpGetTextWithHeaders(
     url: String,
     headers: Map<String, String>,
+    timeoutMillis: Long?,
 ): String =
     executeTextRequest(
         method = "GET",
         url = url,
         headers = mapOf("Accept" to "application/json") + headers,
+        timeoutMillis = timeoutMillis,
     )
 
 actual suspend fun httpPostJsonWithHeaders(
@@ -128,9 +137,15 @@ private suspend fun executeTextRequest(
     url: String,
     headers: Map<String, String> = emptyMap(),
     body: String = "",
+    timeoutMillis: Long? = null,
 ): String = withContext(Dispatchers.IO) {
     val request = buildDesktopRequest(method, url, headers, body)
-    desktopHttpClient.newCall(request).execute().use { response ->
+    val client = timeoutMillis?.takeIf { it > 0L }?.let { timeout ->
+        desktopHttpClient.newBuilder()
+            .callTimeout(timeout, TimeUnit.MILLISECONDS)
+            .build()
+    } ?: desktopHttpClient
+    client.newCall(request).awaitResponse().use { response ->
         val payload = readResponseBody(response.body)
         if (!response.isSuccessful) {
             error(runBlocking { getString(Res.string.network_request_failed_http, response.code) })
@@ -141,6 +156,30 @@ private suspend fun executeTextRequest(
         payload
     }
 }
+
+/** Execute through OkHttp's callback API so coroutine cancellation cancels the socket too. */
+private suspend fun Call.awaitResponse(): Response =
+    suspendCancellableCoroutine { continuation ->
+        val pendingResponse = AtomicReference<Response?>()
+        continuation.invokeOnCancellation {
+            cancel()
+            pendingResponse.getAndSet(null)?.close()
+        }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, error: IOException) {
+                if (continuation.isActive) continuation.resumeWith(Result.failure(error))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                pendingResponse.set(response)
+                if (!continuation.isActive) {
+                    pendingResponse.getAndSet(null)?.close()
+                } else {
+                    continuation.resumeWith(Result.success(response))
+                }
+            }
+        })
+    }
 
 private fun buildDesktopRequest(
     method: String,

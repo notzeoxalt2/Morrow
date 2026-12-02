@@ -1,6 +1,9 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.nuvio.app.features.home
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.stopScroll
@@ -19,12 +22,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.AppScreenTab
 import com.nuvio.app.isDesktop
+import com.nuvio.app.isLowEndDevice
 import com.nuvio.app.core.auth.AuthRepository
 import com.nuvio.app.core.auth.AuthState
 import com.nuvio.app.core.network.NetworkCondition
@@ -33,6 +38,7 @@ import com.nuvio.app.core.ui.LocalNuvioBottomNavigationOverlayPadding
 import com.nuvio.app.core.ui.LocalNuvioNavBarScrollState
 import com.nuvio.app.core.ui.ScreenActivityEffect
 import com.nuvio.app.core.ui.NuvioScreen
+import com.nuvio.app.isTv
 import com.nuvio.app.core.ui.NuvioNetworkOfflineCard
 import com.nuvio.app.core.ui.nuvioSafeBottomPadding
 import com.nuvio.app.core.ui.rememberHeroStretchState
@@ -111,6 +117,9 @@ import com.nuvio.app.features.home.components.homeCatalogPreviewLimitForWidth
 import com.nuvio.app.features.home.components.homeSectionHorizontalPaddingForWidth
 import com.nuvio.app.features.home.components.rememberContinueWatchingLayout
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -118,10 +127,13 @@ import org.jetbrains.compose.resources.stringResource
 fun HomeScreen(
     modifier: Modifier = Modifier,
     topChromePadding: Dp? = null,
+    homeMediaFilter: HomeMediaFilter = HomeMediaFilter.All,
     animateCollectionGifs: Boolean = true,
     scrollToTopRequests: Flow<Unit> = emptyFlow(),
     onCatalogClick: ((HomeCatalogSection) -> Unit)? = null,
     onPosterClick: ((MetaPreview) -> Unit)? = null,
+    onHeroPlayClick: ((MetaPreview) -> Unit)? = null,
+    heroPlayFocusRequester: FocusRequester? = null,
     onPosterLongClick: ((MetaPreview) -> Unit)? = null,
     onContinueWatchingClick: ((ContinueWatchingItem) -> Unit)? = null,
     onContinueWatchingLongPress: ((ContinueWatchingItem) -> Unit)? = null,
@@ -135,6 +147,7 @@ fun HomeScreen(
             CollectionRepository.initialize()
             ContinueWatchingPreferencesRepository.ensureLoaded()
             HomeCatalogSettingsRepository.snapshot()
+            TrackingSettingsRepository.ensureLoaded()
             WatchedRepository.ensureLoaded()
             WatchProgressRepository.ensureLoaded()
         }
@@ -165,10 +178,7 @@ fun HomeScreen(
     val effectiveWatchProgressSource = watchProgressUiState.source
     val cloudLibraryUiState by CloudLibraryRepository.uiState.collectAsStateWithLifecycle()
     val networkStatusUiState by NetworkStatusRepository.uiState.collectAsStateWithLifecycle()
-    val trackingSettingsUiState by remember {
-        TrackingSettingsRepository.ensureLoaded()
-        TrackingSettingsRepository.uiState
-    }.collectAsStateWithLifecycle()
+    val trackingSettingsUiState by TrackingSettingsRepository.uiState.collectAsStateWithLifecycle()
     val navBarScrollState = LocalNuvioNavBarScrollState.current
     var observedOfflineState by remember { mutableStateOf(false) }
 
@@ -524,16 +534,92 @@ fun HomeScreen(
             cloudLibraryUiState = cloudLibraryUiState,
         )
     }
-    val (continueWatchingItems, upcomingItems) = remember(
+    var continueWatchingArtworkByContentId by remember(activeProfileId) {
+        mutableStateOf<Map<String, MetaDetails>>(emptyMap())
+    }
+    val missingContinueWatchingArtwork = remember(allContinueWatchingItems) {
+        allContinueWatchingItems
+            .asSequence()
+            .filter { item ->
+                item.imageUrl.isNullOrBlank() && item.poster.isNullOrBlank() &&
+                    item.background.isNullOrBlank() && item.episodeThumbnail.isNullOrBlank()
+            }
+            .distinctBy { item -> "${item.parentMetaType.lowercase()}:${item.parentMetaId}" }
+            .toList()
+    }
+    LaunchedEffect(activeProfileId, missingContinueWatchingArtwork) {
+        if (missingContinueWatchingArtwork.isEmpty()) return@LaunchedEffect
+        val cachedArtwork = missingContinueWatchingArtwork.mapNotNull { item ->
+            MetaDetailsRepository.peek(item.parentMetaType, item.parentMetaId)
+                ?.takeIf { meta -> !meta.poster.isNullOrBlank() || !meta.background.isNullOrBlank() }
+                ?.let { meta -> "${item.parentMetaType.lowercase()}:${item.parentMetaId}" to meta }
+        }.toMap()
+        if (cachedArtwork.isNotEmpty()) {
+            continueWatchingArtworkByContentId = continueWatchingArtworkByContentId + cachedArtwork
+        }
+
+        val cachedIds = cachedArtwork.keys
+        val unresolved = missingContinueWatchingArtwork.filterNot { item ->
+            "${item.parentMetaType.lowercase()}:${item.parentMetaId}" in cachedIds
+        }
+        if (unresolved.isEmpty()) return@LaunchedEffect
+
+        val semaphore = Semaphore(4)
+        val fetchedArtwork = withContext(Dispatchers.Default) {
+            coroutineScope {
+                unresolved.map { item ->
+                    async {
+                        semaphore.withPermit {
+                            try {
+                                MetaDetailsRepository.fetch(item.parentMetaType, item.parentMetaId)
+                                    ?.takeIf { meta -> !meta.poster.isNullOrBlank() || !meta.background.isNullOrBlank() }
+                                    ?.let { meta -> "${item.parentMetaType.lowercase()}:${item.parentMetaId}" to meta }
+                            } catch (error: Throwable) {
+                                if (error is CancellationException) throw error
+                                null
+                            }
+                        }
+                    }
+                }.awaitAll().filterNotNull().toMap()
+            }
+        }
+        if (fetchedArtwork.isNotEmpty()) {
+            continueWatchingArtworkByContentId = continueWatchingArtworkByContentId + fetchedArtwork
+        }
+    }
+    val artworkEnhancedContinueWatchingItems = remember(
         allContinueWatchingItems,
+        continueWatchingArtworkByContentId,
+    ) {
+        allContinueWatchingItems.map { item ->
+            val meta = continueWatchingArtworkByContentId[
+                "${item.parentMetaType.lowercase()}:${item.parentMetaId}",
+            ] ?: return@map item
+            item.copy(
+                imageUrl = item.imageUrl ?: item.poster ?: item.background ?: item.episodeThumbnail
+                    ?: meta.poster ?: meta.background,
+                poster = item.poster ?: meta.poster,
+                background = item.background ?: meta.background,
+                logo = item.logo ?: meta.logo,
+            )
+        }
+    }
+    val (continueWatchingItems, upcomingItems) = remember(
+        artworkEnhancedContinueWatchingItems,
         continueWatchingPreferences.sortMode,
     ) {
         splitUpcomingItems(
-            items = allContinueWatchingItems,
+            items = artworkEnhancedContinueWatchingItems,
             mode = continueWatchingPreferences.sortMode,
         )
     }
-    val hasContinueWatchingRows = continueWatchingItems.isNotEmpty() || upcomingItems.isNotEmpty()
+    val visibleContinueWatchingItems = remember(continueWatchingItems, homeMediaFilter) {
+        continueWatchingItems.filter { item -> homeMediaFilter.matchesItem(item.parentMetaType, item.parentMetaId) }
+    }
+    val visibleUpcomingItems = remember(upcomingItems, homeMediaFilter) {
+        upcomingItems.filter { item -> homeMediaFilter.matchesItem(item.parentMetaType, item.parentMetaId) }
+    }
+    val hasContinueWatchingRows = visibleContinueWatchingItems.isNotEmpty() || visibleUpcomingItems.isNotEmpty()
 
     LaunchedEffect(activeProfileId) {
         hasUserScrolledContinueWatching = false
@@ -846,11 +932,38 @@ fun HomeScreen(
     val collectionsMap = remember(visibleCollections) {
         visibleCollections.associateBy { "collection_${it.id}" }
     }
-    val sectionsMap = remember(homeUiState.sections) {
-        homeUiState.sections.associateBy(HomeCatalogSection::key)
+    val visibleHomeSections = remember(homeUiState.sections, homeMediaFilter) {
+        homeUiState.sections.filter { section ->
+            homeMediaFilter.matchesSection(section)
+        }
     }
-    val enabledHomeItems = remember(homeSettingsUiState.items) {
-        homeSettingsUiState.items.filter { it.enabled }
+    val visibleHeroItems = remember(homeUiState.heroItems, homeMediaFilter, visibleHomeSections) {
+        val heroes = homeUiState.heroItems.filter { item -> homeMediaFilter.matchesItem(item.type, item.id) }
+        if (heroes.isNotEmpty() || homeMediaFilter != HomeMediaFilter.Anime) {
+            heroes
+        } else {
+            // Anime catalogs rarely feed the hero; borrow artwork-rich picks from the anime rows.
+            visibleHomeSections.asSequence()
+                .flatMap { it.items.asSequence() }
+                .filter { it.banner != null || it.poster != null }
+                .distinctBy { it.stableKey() }
+                .take(10)
+                .toList()
+        }
+    }
+    val visibleHomeSectionKeys = remember(visibleHomeSections) {
+        visibleHomeSections.mapTo(hashSetOf(), HomeCatalogSection::key)
+    }
+    val sectionsMap = remember(visibleHomeSections) {
+        visibleHomeSections.associateBy(HomeCatalogSection::key)
+    }
+    val enabledHomeItems = remember(homeSettingsUiState.items, homeMediaFilter, visibleHomeSectionKeys) {
+        homeSettingsUiState.items.filter { item ->
+            item.enabled && (
+                homeMediaFilter == HomeMediaFilter.All ||
+                    (!item.isCollection && item.key in visibleHomeSectionKeys)
+                )
+        }
     }
     val keyedEnabledHomeItems = remember(enabledHomeItems) {
         enabledHomeItems.withDuplicateSafeLazyKeys(HomeCatalogSettingsItem::key)
@@ -882,10 +995,10 @@ fun HomeScreen(
             item.isCollection && collectionsMap[item.key] != null
         }
     }
-    val hasRenderableHomeRows = homeUiState.sections.isNotEmpty() || hasRenderableCollectionRows
+    val hasRenderableHomeRows = visibleHomeSections.isNotEmpty() || hasRenderableCollectionRows
     val showHeroSlot = shouldShowHomeHeroSlot(
         heroEnabled = homeSettingsUiState.heroEnabled,
-        hasHeroItems = homeUiState.heroItems.isNotEmpty(),
+        hasHeroItems = visibleHeroItems.isNotEmpty(),
         isResolvingHeroSources = isResolvingHeroSources,
         hasRenderableHomeRows = hasRenderableHomeRows,
     )
@@ -895,7 +1008,7 @@ fun HomeScreen(
         showHeroSlot = showHeroSlot,
     )
     val showHeroSkeleton = showHeroSlot &&
-        homeUiState.heroItems.isEmpty() &&
+        visibleHeroItems.isEmpty() &&
         isResolvingHeroSources
     val isInitialHomeContentLoading = shouldShowInitialHomeLoading(
         hasRenderableHomeRows = hasRenderableHomeRows,
@@ -960,6 +1073,27 @@ fun HomeScreen(
             topChromePadding
         }
 
+        // Resolve resources in the parent composition before lazy items are measured.
+        // On Android TV, resolving a first-use string resource from a LazyColumn item can
+        // block the main thread while the lazy list is performing its initial measure.
+        val homeLoadFailedTitle = stringResource(Res.string.home_load_failed_title)
+        val retryLabel = stringResource(Res.string.action_retry)
+        val noActiveAddonsTitle = stringResource(Res.string.compose_search_empty_no_active_addons_title)
+        val noActiveAddonsMessage = stringResource(Res.string.home_empty_no_active_addons_message)
+        val noHomeRowsTitle = stringResource(Res.string.home_empty_no_rows_title)
+        val noHomeRowsMessage = stringResource(Res.string.home_empty_no_rows_message)
+        val upcomingTitle = stringResource(Res.string.upcoming_section_title)
+
+        // On TV, scroll only as far as the focused item needs (like the details
+        // screen). The platform default pivots focus toward the middle, which
+        // pushed the hero under the floating nav when Play got initial focus.
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides if (isTv) {
+                HomeTvMinimalBringIntoViewSpec
+            } else {
+                androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+            },
+        ) {
         NuvioScreen(
             modifier = Modifier.fillMaxSize().then(heroStretchModifier),
             horizontalPadding = 0.dp,
@@ -970,7 +1104,7 @@ fun HomeScreen(
                 item(key = "home_hero", contentType = "hero") {
                     Crossfade(
                         targetState = showHeroSkeleton,
-                        animationSpec = tween(320),
+                        animationSpec = if (isLowEndDevice) snap() else tween(320),
                         label = "HomeHeroLoading",
                     ) { isLoading ->
                         when {
@@ -981,8 +1115,8 @@ fun HomeScreen(
                                 sectionPadding = if (isDesktop) homeSectionPadding else null,
                             )
 
-                            homeUiState.heroItems.isNotEmpty() -> HomeHeroSection(
-                                items = homeUiState.heroItems,
+                            visibleHeroItems.isNotEmpty() -> HomeHeroSection(
+                                items = visibleHeroItems,
                                 modifier = Modifier,
                                 viewportHeight = maxHeight,
                                 mobileBelowSectionHeightHint = mobileHeroBelowSectionHeightHint,
@@ -990,6 +1124,8 @@ fun HomeScreen(
                                 listState = homeListState,
                                 stretchPx = { heroStretchState.stretchPx },
                                 onItemClick = onPosterClick,
+                                onPlayClick = onHeroPlayClick,
+                                playFocusRequester = heroPlayFocusRequester,
                             )
 
                             else -> HomeHeroReservedSpace(
@@ -1006,8 +1142,9 @@ fun HomeScreen(
                 isInitialHomeContentLoading -> {
                     homeContinueWatchingSections(
                         preferences = continueWatchingPreferences,
-                        continueWatchingItems = continueWatchingItems,
-                        upcomingItems = upcomingItems,
+                        continueWatchingItems = visibleContinueWatchingItems,
+                        upcomingItems = visibleUpcomingItems,
+                        upcomingTitle = upcomingTitle,
                         dataSourceKey = effectiveWatchProgressSource,
                         sectionPadding = homeSectionPadding,
                         layout = continueWatchingLayout,
@@ -1031,8 +1168,9 @@ fun HomeScreen(
                 !hasActiveAddons && !hasRenderableCollectionRows -> {
                     homeContinueWatchingSections(
                         preferences = continueWatchingPreferences,
-                        continueWatchingItems = continueWatchingItems,
-                        upcomingItems = upcomingItems,
+                        continueWatchingItems = visibleContinueWatchingItems,
+                        upcomingItems = visibleUpcomingItems,
+                        upcomingTitle = upcomingTitle,
                         dataSourceKey = effectiveWatchProgressSource,
                         sectionPadding = homeSectionPadding,
                         layout = continueWatchingLayout,
@@ -1062,9 +1200,9 @@ fun HomeScreen(
                                     modifier = Modifier.padding(
                                         horizontal = if (isDesktop) homeSectionPadding else 16.dp,
                                     ),
-                                    title = stringResource(Res.string.home_load_failed_title),
+                                    title = homeLoadFailedTitle,
                                     message = addonManifestErrorMessage,
-                                    actionLabel = stringResource(Res.string.action_retry),
+                                    actionLabel = retryLabel,
                                     onActionClick = {
                                         NetworkStatusRepository.requestRefresh(force = true)
                                         AddonRepository.refreshAll()
@@ -1077,15 +1215,15 @@ fun HomeScreen(
                                     modifier = Modifier.padding(
                                         horizontal = if (isDesktop) homeSectionPadding else 16.dp,
                                     ),
-                                    title = stringResource(Res.string.compose_search_empty_no_active_addons_title),
-                                    message = stringResource(Res.string.home_empty_no_active_addons_message),
+                                    title = noActiveAddonsTitle,
+                                    message = noActiveAddonsMessage,
                                 )
                             }
                         }
                     }
                 }
 
-                homeUiState.sections.isEmpty() && homeUiState.heroItems.isEmpty() &&
+                visibleHomeSections.isEmpty() && visibleHeroItems.isEmpty() &&
                     (!continueWatchingPreferences.isVisible || !hasContinueWatchingRows) &&
                     !hasRenderableCollectionRows -> {
                     item(key = "home_empty", contentType = "empty") {
@@ -1106,16 +1244,10 @@ fun HomeScreen(
                                 modifier = Modifier.padding(
                                     horizontal = if (isDesktop) homeSectionPadding else 16.dp,
                                 ),
-                                title = stringResource(
-                                    if (loadFailed) {
-                                        Res.string.home_load_failed_title
-                                    } else {
-                                        Res.string.home_empty_no_rows_title
-                                    },
-                                ),
+                                title = if (loadFailed) homeLoadFailedTitle else noHomeRowsTitle,
                                 message = homeUiState.errorMessage
-                                    ?: stringResource(Res.string.home_empty_no_rows_message),
-                                actionLabel = if (loadFailed) stringResource(Res.string.action_retry) else null,
+                                    ?: noHomeRowsMessage,
+                                actionLabel = if (loadFailed) retryLabel else null,
                                 onActionClick = if (loadFailed) {
                                     {
                                         NetworkStatusRepository.requestRefresh(force = true)
@@ -1132,8 +1264,9 @@ fun HomeScreen(
                 else -> {
                     homeContinueWatchingSections(
                         preferences = continueWatchingPreferences,
-                        continueWatchingItems = continueWatchingItems,
-                        upcomingItems = upcomingItems,
+                        continueWatchingItems = visibleContinueWatchingItems,
+                        upcomingItems = visibleUpcomingItems,
+                        upcomingTitle = upcomingTitle,
                         dataSourceKey = effectiveWatchProgressSource,
                         sectionPadding = homeSectionPadding,
                         layout = continueWatchingLayout,
@@ -1143,6 +1276,27 @@ fun HomeScreen(
                         onItemLongPress = onContinueWatchingLongPress,
                         disintegrationRequest = continueWatchingDisintegrationRequest,
                     )
+
+                    // Netflix-style personal rows (Because you watched…, Top Picks,
+                    // Worth Rewatching…) are not catalog-settings items, so render
+                    // them directly after Continue Watching.
+                    visibleHomeSections
+                        .filter { it.key.startsWith("morrow-for-you:") && it.items.isNotEmpty() }
+                        .forEach { section ->
+                            item(key = section.key, contentType = "catalog") {
+                                HomeCatalogRowSection(
+                                    section = section,
+                                    entries = if (isDesktop) section.items else section.items.take(homeCatalogPreviewLimit),
+                                    modifier = Modifier.padding(bottom = 12.dp),
+                                    sectionPadding = homeSectionPadding,
+                                    onViewAllClick = null,
+                                    watchedKeys = watchedUiState.watchedKeys,
+                                    fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+                                    onPosterClick = onPosterClick,
+                                    onPosterLongClick = onPosterLongClick,
+                                )
+                            }
+                        }
 
                     keyedEnabledHomeItems.forEach { keyedSettingsItem ->
                         val settingsItem = keyedSettingsItem.value
@@ -1191,6 +1345,19 @@ fun HomeScreen(
                 }
             }
         }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private val HomeTvMinimalBringIntoViewSpec = object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val trailingEdge = offset + size
+        return when {
+            offset < 0f -> offset
+            trailingEdge > containerSize -> trailingEdge - containerSize
+            else -> 0f
+        }
     }
 }
 
@@ -1198,6 +1365,7 @@ private fun LazyListScope.homeContinueWatchingSections(
     preferences: ContinueWatchingPreferencesUiState,
     continueWatchingItems: List<ContinueWatchingItem>,
     upcomingItems: List<ContinueWatchingItem>,
+    upcomingTitle: String,
     dataSourceKey: WatchProgressSource,
     sectionPadding: Dp,
     layout: ContinueWatchingLayout,
@@ -1237,7 +1405,7 @@ private fun LazyListScope.homeContinueWatchingSections(
                 useEpisodeThumbnails = preferences.useEpisodeThumbnails,
                 blurNextUp = preferences.blurNextUp,
                 modifier = Modifier.padding(bottom = 12.dp),
-                title = stringResource(Res.string.upcoming_section_title),
+                title = upcomingTitle,
                 sectionPadding = sectionPadding,
                 layout = layout,
                 listState = upcomingListState,

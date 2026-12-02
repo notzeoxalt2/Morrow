@@ -14,6 +14,7 @@ import coil3.compose.setSingletonImageLoaderFactory
 import coil3.request.CachePolicy
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
+import coil3.memory.MemoryCache
 import com.nuvio.app.core.ui.NativeProfileSwitcherController
 import com.nuvio.app.core.ui.NuvioTheme
 import com.nuvio.app.core.ui.configurePlatformImageLoader
@@ -24,6 +25,12 @@ import com.nuvio.app.navigation.TabsRoute
 
 fun disposeRoute(route: AppRoute) {
     disposeRouteResources(route)
+}
+
+internal fun imageMemoryCacheLimitBytes(isDesktop: Boolean, isLowEndDevice: Boolean): Long? = when {
+    isLowEndDevice -> 64L * 1024 * 1024
+    isDesktop -> 256L * 1024 * 1024
+    else -> null
 }
 
 @OptIn(ExperimentalCoilApi::class)
@@ -74,9 +81,22 @@ fun App(
 internal fun AppEnvironment(content: @Composable () -> Unit) {
     setSingletonImageLoaderFactory { context ->
         ImageLoader.Builder(context)
-            .crossfade(true)
+            .crossfade(!isLowEndDevice)
             .diskCachePolicy(CachePolicy.ENABLED)
             .memoryCachePolicy(CachePolicy.ENABLED)
+            .memoryCache {
+                MemoryCache.Builder()
+                    .apply {
+                        val limitBytes = imageMemoryCacheLimitBytes(isDesktop, isLowEndDevice)
+                        if (limitBytes != null) {
+                            // Bound decoded posters so home shelves cannot grow the desktop heap indefinitely.
+                            maxSizeBytes(limitBytes)
+                        } else {
+                            maxSizePercent(context, 0.25)
+                        }
+                    }
+                    .build()
+            }
             .components {
                 add(SvgDecoder.Factory())
                 add(

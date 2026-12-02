@@ -215,28 +215,6 @@ object OfflineAnimeProviders {
             )
         }
 
-        // 5. Miruro (Bee, Sun, Hop, Knob, Bun)
-        val j5 = launch {
-            if ("miruro" in excludedProviderNames) return@launch
-            val anilistId = anilistIdDeferred.await()
-            val streams = runCatching {
-                withTimeoutOrNull(8_000L) {
-                    MiruroScraper.getStreams(cleanTitle, anilistId, epNum)
-                } ?: emptyList()
-            }.getOrElse { e ->
-                log.w(e) { "Miruro error" }
-                emptyList()
-            }
-            onGroupLoaded(
-                AddonStreamGroup(
-                    addonName = "Miruro",
-                    addonId = "offline:miruro",
-                    streams = streams,
-                    isLoading = false,
-                )
-            )
-        }
-
         // 6. AnimePahe (Kwik multi-resolution & fansub)
         val j6 = launch {
             if ("animepahe" in excludedProviderNames) return@launch
@@ -426,7 +404,7 @@ object OfflineAnimeProviders {
             )
         }
 
-        listOf(j1, j2, j3, j4, j5, j6, j7, j8, j9, j10, j11, j12, j13, j14).joinAll()
+        listOf(j1, j2, j3, j4, j6, j7, j8, j9, j10, j11, j12, j13, j14).joinAll()
     }
 
     // ==========================================
@@ -1090,72 +1068,6 @@ object OfflineAnimeProviders {
             } catch (_: Throwable) {
                 null
             }
-        }
-    }
-
-    // ==========================================
-    // 5. Miruro Scraper (Bee, Sun, Hop, Knob, Bun)
-    // ==========================================
-    private object MiruroScraper {
-        private const val BASE = "https://www.miruro.to"
-
-        suspend fun getStreams(title: String, anilistId: Int?, episodeNumber: Int): List<StreamItem> {
-            val streams = mutableListOf<StreamItem>()
-            if (anilistId == null || anilistId <= 0) return emptyList()
-
-            try {
-                val subUrls = mutableSetOf<String>()
-                for (cat in listOf("sub", "dub")) {
-                    val query = "path=sources&query%5BepisodeId%5D=$episodeNumber&query%5Bcategory%5D=$cat&query%5BanilistId%5D=$anilistId"
-                    val response = httpGetTextWithHeaders(
-                        url = "$BASE/api/secure/pipe?$query",
-                        headers = mapOf(
-                            "Accept" to "application/json",
-                            "Referer" to "$BASE/",
-                            "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-                        )
-                    )
-                    val parsed = json.parseToJsonElement(response).jsonObject
-                    val data = parsed["data"]?.jsonObject ?: parsed
-                    val sources = data["sources"]?.jsonArray ?: data["streams"]?.jsonArray.orEmpty()
-
-                    val isDub = cat == "dub"
-                    val audioTag = if (isDub) "[DUB]" else "[SUB]"
-                    val langDesc = if (isDub) "🗣️ English Dub" else "🇯🇵 Japanese Sub"
-
-                    sources.forEach { srcElem ->
-                        val src = srcElem.jsonObject
-                        val url = src["url"]?.jsonPrimitive?.content ?: src["file"]?.jsonPrimitive?.content ?: return@forEach
-                        val quality = src["quality"]?.jsonPrimitive?.content ?: "1080p"
-                        val server = src["server"]?.jsonPrimitive?.content ?: "Server"
-
-                        // Avoid fake DUB duplication if URL is identical to SUB
-                        if (isDub && url in subUrls) return@forEach
-                        if (!isDub) subUrls.add(url)
-
-                        streams.add(
-                            StreamItem(
-                                name = "Miruro · $server $audioTag",
-                                title = "$title - Episode $episodeNumber · $server $audioTag | $langDesc ($quality)",
-                                description = "Miruro • $server • $langDesc",
-                                url = url,
-                                addonName = "Miruro",
-                                addonId = "offline:miruro",
-                                streamType = if (url.contains(".m3u8")) "m3u8" else "mp4",
-                                behaviorHints = StreamBehaviorHints(
-                                    proxyHeaders = StreamProxyHeaders(
-                                        request = mapOf(
-                                            "Referer" to "$BASE/",
-                                            "Origin" to BASE,
-                                        )
-                                    )
-                                ),
-                            )
-                        )
-                    }
-                }
-            } catch (_: Throwable) {}
-            return streams
         }
     }
 

@@ -144,7 +144,7 @@ internal fun PlayerScreenRuntime.saveP2pStreamForReuse(
         contentKey = cacheKey,
         url = "",
         streamName = stream.streamLabel,
-        addonName = stream.addonName,
+        addonName = stream.playbackProviderName,
         addonId = stream.addonId,
         requestHeaders = emptyMap(),
         responseHeaders = emptyMap(),
@@ -186,7 +186,7 @@ internal fun PlayerScreenRuntime.switchToP2pSourceStream(stream: StreamItem) {
     activeSourceIdentityKey = stream.playerSourceIdentityKey()
     activeStreamTitle = stream.streamLabel
     activeStreamSubtitle = stream.streamSubtitle
-    activeProviderName = stream.addonName
+    activeProviderName = stream.playbackProviderName
     activeProviderAddonId = stream.addonId
     currentStreamBingeGroup = stream.behaviorHints.bingeGroup
     activeInitialPositionMs = currentPositionMs
@@ -246,6 +246,7 @@ internal fun PlayerScreenRuntime.switchToSource(stream: StreamItem) {
                         videoId = vid,
                         season = activeSeasonNumber,
                         episode = activeEpisodeNumber,
+                        title = title,
                         forceRefresh = true,
                     )
                 }
@@ -280,7 +281,7 @@ internal fun PlayerScreenRuntime.switchToSource(stream: StreamItem) {
     activeSourceIdentityKey = sourceIdentityKey
     activeStreamTitle = stream.streamLabel
     activeStreamSubtitle = stream.streamSubtitle
-    activeProviderName = stream.addonName
+    activeProviderName = stream.playbackProviderName
     activeProviderAddonId = stream.addonId
     currentStreamBingeGroup = stream.behaviorHints.bingeGroup
     activeInitialPositionMs = currentPositionMs
@@ -303,6 +304,7 @@ internal fun PlayerScreenRuntime.switchToEpisodeStream(stream: StreamItem, episo
                     videoId = episode.id,
                     season = episode.season,
                     episode = episode.episode,
+                    title = title,
                     forceRefresh = true,
                 )
             },
@@ -392,6 +394,7 @@ internal fun PlayerScreenRuntime.playNextEpisode() {
         parentMetaId = parentMetaId,
         parentMetaType = parentMetaType,
         contentType = contentType,
+        title = title,
         settings = playerSettingsUiState,
         currentStreamBingeGroup = currentStreamBingeGroup,
         currentProviderId = activeProviderAddonId,
@@ -422,6 +425,7 @@ internal fun PlayerScreenRuntime.openSourcesPanel() {
         videoId = vid,
         season = activeSeasonNumber,
         episode = activeEpisodeNumber,
+        title = title,
     )
     showSourcesPanel = true
     showEpisodesPanel = false
@@ -481,7 +485,7 @@ private fun PlayerScreenRuntime.applyEpisodeStreamMetadata(
     activeSourceIdentityKey = stream.playerSourceIdentityKey()
     activeStreamTitle = stream.streamLabel
     activeStreamSubtitle = stream.streamSubtitle
-    activeProviderName = stream.addonName
+    activeProviderName = stream.playbackProviderName
     activeProviderAddonId = stream.addonId
     currentStreamBingeGroup = stream.behaviorHints.bingeGroup
     activeSeasonNumber = episode.season
@@ -513,7 +517,7 @@ private fun PlayerScreenRuntime.saveDirectStreamForReuse(
         contentKey = cacheKey,
         url = url,
         streamName = stream.streamLabel,
-        addonName = stream.addonName,
+        addonName = stream.playbackProviderName,
         addonId = stream.addonId,
         requestHeaders = sanitizePlaybackHeaders(stream.behaviorHints.proxyHeaders?.request),
         responseHeaders = sanitizePlaybackResponseHeaders(stream.behaviorHints.proxyHeaders?.response),

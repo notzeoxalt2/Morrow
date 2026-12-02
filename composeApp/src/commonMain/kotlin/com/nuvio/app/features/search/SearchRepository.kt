@@ -169,7 +169,7 @@ object SearchRepository {
             try {
                 for (result in resultChannel) {
                     results[result.index] = result
-                    val sections = results.orderedSections()
+                    val sections = results.orderedSections(query)
                     if (sections.isNotEmpty()) {
                         _uiState.value = SearchUiState(
                             isLoading = true,
@@ -183,7 +183,7 @@ object SearchRepository {
             }
 
             val completedResults = results.filterNotNull()
-            val sections = results.orderedSections()
+            val sections = results.orderedSections(query)
             val firstFailure = completedResults.firstNotNullOfOrNull { it.error?.message }
             val allFailed = completedResults.isNotEmpty() && completedResults.all { it.error != null }
 
@@ -442,7 +442,7 @@ object SearchRepository {
                 }
         }
 
-    private suspend fun SearchCatalogRequest.toSection(forceRefresh: Boolean): HomeCatalogSection {
+    private suspend fun SearchCatalogRequest.toSection(forceRefresh: Boolean): HomeCatalogSection? {
         val manifest = requireNotNull(addon.manifest)
         val page = fetchCatalogPage(
             manifestUrl = manifest.transportUrl,
@@ -451,10 +451,9 @@ object SearchRepository {
             search = query,
             forceRefresh = forceRefresh,
         ).withUnreleasedFilter()
-        val items = rankSearchResults(page.items, query) { it.name }
-        require(items.isNotEmpty()) {
-            getString(Res.string.search_error_no_results_for_catalog, catalogName)
-        }
+        val items = rankSearchResults(page.items, query, weight = { it.searchWeight() }) { it.name }
+            .filter(MetaPreview::hasSearchArtwork)
+        if (items.isEmpty()) return null
 
         return HomeCatalogSection(
             key = "${manifest.id}:search:$type:$catalogId:${query.lowercase()}",
@@ -587,8 +586,14 @@ private data class IndexedSearchResult(
     val error: Throwable? = null,
 )
 
-private fun Array<IndexedSearchResult?>.orderedSections(): List<HomeCatalogSection> =
+/** Rows whose best result exactly matches the query come first (e.g. the series row for "breaking bad"). */
+private fun Array<IndexedSearchResult?>.orderedSections(query: String): List<HomeCatalogSection> =
     mapNotNull { result -> result?.section }
+        .sortedWith(
+            compareBy<HomeCatalogSection> { section ->
+                section.items.firstOrNull()?.let { searchMatchTier(it.name, query) } ?: Int.MAX_VALUE
+            }.thenByDescending { section -> section.items.firstOrNull()?.searchWeight() ?: 0.0 },
+        )
 
 private fun CatalogPage.withUnreleasedFilter(): CatalogPage {
     if (!HomeCatalogSettingsRepository.snapshot().hideUnreleasedContent) return this

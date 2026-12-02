@@ -60,8 +60,16 @@ async function hiPlayable(url, headers) {
 async function getStreams(id, mediaType = 'tv', season = 1, episode = 1) {
   try {
     const context = globalThis.MORROW_MEDIA_CONTEXT || {};
-    if (!context.anilistId && Number(season) > 1) return [];
-    let aliases = [context.animeTitle].filter(Boolean);
+    // HiAnime lists many sequel seasons as separate entries. A series-wide
+    // title and absolute number are insufficient to identify the correct one.
+    if (Number(season) > 1 && (!context.anilistId || context.animeEpisodeNumbering !== 'anilist-entry' || !context.animeTitle || !context.animeEpisode)) return [];
+    // HiAnime's search index is inconsistent across English and romaji titles:
+    // e.g. Re:Zero's preferred English title can omit the main season while the
+    // AniList romaji alias finds it. Use Morrow's bounded aliases as ordered
+    // fallbacks, but keep the selected installment title as the strongest match.
+    let aliases = typeof globalThis.morrowAnimeTitleAliases === 'function'
+      ? globalThis.morrowAnimeTitleAliases(context)
+      : [context.animeTitle].filter(Boolean);
     if (!aliases.length && globalThis.TMDB_API_KEY && /^\d+$/.test(String(id).replace(/^tmdb:/, ''))) {
       const meta = await hiJson('https://api.themoviedb.org/3/' + (mediaType === 'movie' ? 'movie' : 'tv') + '/' + String(id).replace(/^tmdb:/, '') + '?api_key=' + globalThis.TMDB_API_KEY);
       aliases = [meta.name, meta.title, meta.original_name, meta.original_title].filter(Boolean);
@@ -69,17 +77,29 @@ async function getStreams(id, mediaType = 'tv', season = 1, episode = 1) {
     if (!aliases.length) return [];
     const number = mediaType === 'movie' ? 1 : Number(context.animeEpisode || episode);
     if (!Number.isInteger(number) || number < 1) return [];
-    const hits = new Map();
-    for (const title of [...new Set(aliases)].slice(0, 3)) {
+    const preferredTitle = context.animeTitle || aliases[0] || '';
+    const preferredNorm = hiNorm(preferredTitle);
+    const preferredHits = new Map(), aliasHits = new Map();
+    for (const title of [...new Set(aliases)].slice(0, 5)) {
       const html = await hiText(HI_ROOT + '/search?keyword=' + encodeURIComponent(title));
       for (const block of html.split(/<div\b[^>]*class="flw-item\b/).slice(1)) {
         const anchor = block.match(/<a\b[^>]*class="dynamic-name"[^>]*>/); if (!anchor) continue;
         const href = hiAttr(anchor[0], 'href'), names = [hiAttr(anchor[0], 'title'), hiAttr(anchor[0], 'data-jname')];
         const siteId = (href.match(/-(\d+)\/?$/) || [])[1];
         const format = (block.match(/class="fdi-item">\s*(Movie|TV|ONA|OVA|Special)\s*</i) || [])[1];
-        if (siteId && names.some(n => aliases.some(a => hiNorm(n) === hiNorm(a))) && format && ((mediaType === 'movie') === (format.toLowerCase() === 'movie'))) hits.set(siteId, { href, title: names[0] || title });
+        if (!siteId || !format || ((mediaType === 'movie') !== (format.toLowerCase() === 'movie'))) continue;
+        const normalizedNames = names.map(hiNorm).filter(Boolean);
+        if (normalizedNames.includes(preferredNorm)) {
+          preferredHits.set(siteId, { href, title: names[0] || title });
+        } else if (names.some(n => aliases.some(a => hiNorm(n) === hiNorm(a)))) {
+          aliasHits.set(siteId, { href, title: names[0] || title });
+        }
       }
+      // An exact installment match is better than broad franchise aliases and
+      // avoids accidentally selecting Season 1 for a later-season request.
+      if (preferredHits.size === 1) break;
     }
+    const hits = preferredHits.size ? preferredHits : aliasHits;
     if (hits.size !== 1) return [];
     const [siteId, show] = [...hits][0];
     const episodes = await hiJson(HI_ROOT + '/api/theme/episode/list/' + siteId);

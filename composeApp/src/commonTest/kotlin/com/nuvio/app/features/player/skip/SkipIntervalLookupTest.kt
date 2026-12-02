@@ -14,6 +14,17 @@ class SkipIntervalLookupTest {
     }
 
     @Test
+    fun usesVerifiedMalCoordinateForImdbAnimeEpisode() {
+        assertEquals(
+            SkipIntervalLookup.Mal("53000", episode = 1),
+            resolveSkipIntervalLookup(
+                "tt13196080:4:1", season = 4, episode = 1,
+                mappedMalId = 53000, mappedMalEpisode = 1,
+            ),
+        )
+    }
+
+    @Test
     fun resolvesMalEpisodeEmbeddedInVideoId() {
         assertEquals(
             SkipIntervalLookup.Mal("62322", episode = 4),
@@ -67,6 +78,39 @@ class SkipIntervalLookupTest {
             SkipIntervalLookup.Kitsu("12345", episode = 8),
             resolveSkipIntervalLookup("kitsu:12345:8", season = null, episode = null),
         )
+    }
+
+    @Test
+    fun doesNotGuessKitsuEpisodeForLaterSeason() {
+        assertNull(resolveSkipIntervalLookup("kitsu:12345", season = 2, episode = 1))
+        assertEquals(
+            SkipIntervalLookup.Imdb("tt1234567", season = 2, episode = 1),
+            resolveSkipIntervalLookup("kitsu:12345", season = 2, episode = 1, fallbackImdbId = "tt1234567"),
+        )
+    }
+
+    @Test
+    fun requiresAnUnambiguousSimklEpisodeForLaterSeasons() {
+        val mapping = listOf(SimklIdResolver.EpisodeMapping(animeEpisode = 12, tvdbSeason = 2, tvdbEpisode = 12))
+        assertEquals(12, resolveSimklAnimeEpisode(mapping, 2, 12))
+        assertNull(resolveSimklAnimeEpisode(mapping, 2, 1))
+        assertNull(resolveSimklAnimeEpisode(mapping + SimklIdResolver.EpisodeMapping(37, 2, 12), 2, 12))
+        assertEquals(3, resolveSimklAnimeEpisode(emptyList(), 1, 3))
+    }
+
+    @Test
+    fun usesResolvedImdbForTmdbShowWhenNoAnimeMappingExists() {
+        assertEquals(
+            SkipIntervalLookup.Imdb("tt1234567", season = 2, episode = 4),
+            resolveSkipIntervalLookup("tmdb:456", 2, 4, fallbackImdbId = "tt1234567"),
+        )
+        assertEquals(
+            SkipIntervalLookup.Imdb("tt1234567", season = 2, episode = 4),
+            resolveSkipIntervalLookup("tmdb:456", 2, 4, mappedMalId = 99, fallbackImdbId = "tt1234567"),
+        )
+        assertNull(resolveSkipIntervalLookup("tmdb:456", 2, null, fallbackImdbId = "tt1234567"))
+        assertNull(resolveSkipIntervalLookup("tmdb:456", 0, 4, fallbackImdbId = "tt1234567"))
+        assertNull(resolveSkipIntervalLookup("tmdb:456", 2, 4, fallbackImdbId = "not-an-imdb-id"))
     }
 
     @Test

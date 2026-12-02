@@ -4,11 +4,14 @@ const morrowGzip=(function(){var module={exports:{}},exports=module.exports;
 return module.exports;})();
 // Miruro's current catalog API. Server/audio choices come from the episode response.
 const MIRURO_BASE = 'https://www.miruro.to';
+// Keep the external handoff on the current official host. Miruro's status page
+// lists miruro.cx as primary and says older, unlisted domains are phased out.
+const MIRURO_SITE = 'https://www.miruro.to';
 const MIRURO_HEADERS = {Referer:MIRURO_BASE+'/',Origin:MIRURO_BASE,'User-Agent':'Mozilla/5.0'};
 const norm = s => String(s||'').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g,'');
 async function requestJson(url) {
-  const response=await fetch(url,{headers:MIRURO_HEADERS});
-  if(!response.ok) throw new Error('HTTP '+response.status);
+  const response=await fetch(url,{headers:MIRURO_HEADERS,timeoutMs:6000});
+  if(!response.ok) throw new Error('HTTP '+response.status+' at '+String(url).replace(/^https?:\/\/[^/]+/,'').split('?')[0]);
   if((response.headers.get('content-type')||'').includes('octet-stream')) {
     const bytes=new Uint8Array(await response.arrayBuffer()),key='miruro/catalog';
     for(let i=0;i<bytes.length;i++)bytes[i]^=key.charCodeAt(i%key.length);
@@ -16,7 +19,7 @@ async function requestJson(url) {
   }
   return response.json();
 }
-async function metadata(id,type,season,episode) {
+async function metadata(id,type,season,episode,context={}) {
   const value=String(id),key=globalThis.TMDB_API_KEY||'';
   if(!/^\d+$/.test(value)&&!/^tt\d+$/.test(value)) return {title:value,season};
   if(!key) throw new Error('Morrow TMDB key is unavailable');
@@ -30,30 +33,42 @@ async function metadata(id,type,season,episode) {
   }
   const show=await requestJson('https://api.themoviedb.org/3/'+mediaType+'/'+tmdbId+'?api_key='+key);
   const info={title:show.name||show.title,original:show.original_name||show.original_title,tmdbId,mediaType,season,year:Number((show.first_air_date||show.release_date||'').slice(0,4))};
-  if(mediaType==='tv'&&Number(season)>1&&!globalThis.MORROW_MEDIA_CONTEXT?.anilistId) {
-    info.requestedEpisode=await requestJson('https://api.themoviedb.org/3/tv/'+tmdbId+'/season/'+season+'/episode/'+episode+'?api_key='+key);
-    if(Number(info.requestedEpisode.season_number)!==season||Number(info.requestedEpisode.episode_number)!==episode)return null;
+  const hasExactInstallmentEpisode = !!context.anilistId &&
+    context.animeEpisodeNumbering === 'anilist-entry' && Number(context.animeEpisode) > 0;
+  if(mediaType==='tv'&&Number(season)>1&&!hasExactInstallmentEpisode) {
+    // Prefer the exact AniList installment when Miruro has it. TMDB's episode
+    // crosswalk is only a fallback because it may combine anime cours.
+    try {
+      const requestedEpisode=await requestJson('https://api.themoviedb.org/3/tv/'+tmdbId+'/season/'+season+'/episode/'+episode+'?api_key='+key);
+      if(Number(requestedEpisode.season_number)===season&&Number(requestedEpisode.episode_number)===episode)info.requestedEpisode=requestedEpisode;
+    } catch (_) { /* an exact AniList match can still resolve without TMDB episode metadata */ }
   }
   return info;
 }
 async function getStreams(id,type='tv',season=1,episode=1) {
+  season=Math.max(1,Number(season)||1);episode=Math.max(1,Number(episode)||1);
+  const context=globalThis.MORROW_MEDIA_CONTEXT||{};
+  let searchTitle=String(context.animeTitle||id||'').trim();
   try {
-    season=Math.max(1,Number(season)||1);episode=Math.max(1,Number(episode)||1);
-    const info=await metadata(id,type,season,episode);if(!info?.title)return [];
-    const context=globalThis.MORROW_MEDIA_CONTEXT||{};
+    const info=await metadata(id,type,season,episode,context);if(!info?.title)return [];
+    searchTitle=context.animeTitle||info.title||info.original||searchTitle;
     const search=title=>requestJson(MIRURO_BASE+'/api/v1/anime?q='+encodeURIComponent(title)+'&limit=5&sort=-popularity');
-    let response=await search(info.title);
-    if(context.anilistId&&!response.data?.some(row=>(row.external_ids?.anilist||[]).map(String).includes(context.anilistId))&&context.animeTitle)response=await search(context.animeTitle);
+    const preferredSearchTitle=String(context.animeTitle||info.title||info.original||'').trim();
+    let response=await search(preferredSearchTitle);
+    const hasAniListMatch=rows=>(rows||[]).some(row=>(row.external_ids?.anilist||[]).map(String).includes(String(context.anilistId)));
+    if(context.anilistId&&!hasAniListMatch(response.data)&&info.title&&info.title!==preferredSearchTitle)response=await search(info.title);
+    const aliases=typeof globalThis.morrowAnimeTitleAliases==='function'?globalThis.morrowAnimeTitleAliases(context):(Array.isArray(context.animeTitleAliases)?context.animeTitleAliases:[]);
+    const wantedNames=[info.title,info.original,context.animeTitle,...aliases].filter(Boolean).map(norm);
     const candidates=(response.data||[]).filter(row=>{
-      if(context.anilistId)return (row.external_ids?.anilist||[]).map(String).includes(context.anilistId);
       const names=Object.values(row.title||{}).filter(Boolean).map(norm);
-      const exact=names.includes(norm(info.title))||names.includes(norm(info.original));
+      const exact=names.some(name=>wantedNames.includes(name));
+      const sameAniList=context.anilistId&&(row.external_ids?.anilist||[]).map(String).includes(String(context.anilistId));
       const sameId=info.tmdbId&&(row.external_ids?.[info.mediaType==='movie'?'tmdb_movie':'tmdb_tv']||[]).map(String).includes(String(info.tmdbId));
-      if(!exact&&!sameId)return false;
+      if(!sameAniList&&!exact&&!sameId)return false;
       if(type==='movie'&&row.format!=='MOVIE')return false;
       if(type!=='movie'&&row.format==='MOVIE')return false;
       // Avoid selecting a sequel just because it shares the same TMDB show ID.
-      return info.requestedEpisode ? sameId : !info.year||Number(row.season_year)===info.year;
+      return info.requestedEpisode ? (sameAniList||sameId||exact) : (sameAniList||!info.year||Number(row.season_year)===info.year);
     });
     let anime,sourceEpisode=Number(context.animeEpisode)||episode;
     if(info.requestedEpisode) {
@@ -101,7 +116,26 @@ async function getStreams(id,type='tv',season=1,episode=1) {
     const accessible = (await Promise.all(streams.map(async stream =>
       stream.type !== "m3u8" || await morrowAccessibleHls(stream.url, stream.headers) ? stream : null))).filter(Boolean);
     const seen=new Set();return accessible.filter(s=>{const key=s.name+'|'+s.url;if(seen.has(key))return false;seen.add(key);return true});
-  }catch(error){console.error('[Miruro] '+error.message);return []}
+  }catch(error){
+    const message=String(error&&error.message||error||'request failed').slice(0,180);
+    console.error('[Miruro] '+message);
+    // The public Miruro search UI remains reachable when its catalog API
+    // rejects Morrow. Offer a clearly labeled handoff rather than implying
+    // the episode was resolved or returning a misleading empty provider.
+    if(/HTTP (?:401|403|429)\b/.test(message)&&searchTitle) {
+      const query=encodeURIComponent(searchTitle);
+      return [{
+        name:'Miruro | Open site search · API blocked',
+        title:searchTitle+(type==='movie'?'':' · S'+season+' E'+episode),
+        url:MIRURO_SITE+'/search?query='+query+'&sort=-popularity',
+        type:'external',quality:'Choose the episode on Miruro',language:'und',provider:'Miruro',headers:{},subtitles:[],
+      }];
+    }
+    // Do not collapse API blocks/timeouts into an ordinary empty catalog.
+    // The stream screen can now show the provider failure reason alongside
+    // the other adapters instead of making Miruro look like it found no title.
+    throw new Error('Miruro catalog request failed: '+message);
+  }
 }
 module.exports={getStreams};
 

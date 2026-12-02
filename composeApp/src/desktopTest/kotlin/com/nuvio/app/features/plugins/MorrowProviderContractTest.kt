@@ -2,17 +2,70 @@ package com.nuvio.app.features.plugins
 
 import com.nuvio.app.features.plugins.runtime.PluginRuntime
 import com.sun.net.httpserver.HttpServer
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetSocketAddress
-import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.Json
 import org.junit.Assume.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class MorrowProviderContractTest {
+    @Test
+    fun previewDoesNotAdvertiseSharedAnidapWrappersAsIndependentProviders() {
+        val classLoader = requireNotNull(javaClass.classLoader)
+        val manifestJson = requireNotNull(classLoader.getResourceAsStream("morrow-provider-preview/manifest.json"))
+            .bufferedReader()
+            .use { it.readText() }
+        val manifest = Json { ignoreUnknownKeys = true }.decodeFromString<PluginManifest>(manifestJson)
+        val sharedAnidapAdapters = manifest.scrapers.filter { scraper ->
+            val source = requireNotNull(classLoader.getResourceAsStream("morrow-provider-preview/${scraper.filename}")) {
+                "Missing preview adapter source for ${scraper.id}"
+            }.bufferedReader().use { it.readText() }
+            source.contains("anidap.lol", ignoreCase = true) || source.contains("chad.anidap.lol", ignoreCase = true)
+        }
+
+        assertEquals(
+            listOf("anidap"),
+            sharedAnidapAdapters.filter { it.enabled }.map { it.id },
+            "Only Anidap may be enabled while these entries use its shared backend",
+        )
+    }
+
+    @Test
+    fun enabledAnimeAdaptersDeclareTheirEpisodeNumberingContract() {
+        val classLoader = requireNotNull(javaClass.classLoader)
+        val manifestJson = requireNotNull(classLoader.getResourceAsStream("morrow-provider-preview/manifest.json"))
+            .bufferedReader()
+            .use { it.readText() }
+        val manifest = Json { ignoreUnknownKeys = true }.decodeFromString<PluginManifest>(manifestJson)
+        val enabledAnime = manifest.scrapers.filter { it.enabled && "anime" in it.supportedTypes }
+
+        assertTrue(enabledAnime.isNotEmpty())
+        enabledAnime.forEach { scraper ->
+            assertTrue(
+                scraper.animeEpisodeNumbering in setOf("absolute", "season-local", "anilist-entry"),
+                "${scraper.id} must declare whether it uses a flat or season-local episode number",
+            )
+        }
+        val entryNumberedIds = setOf(
+            "hianime-site", "anikage", "miruro", "reanime", "kickassanime", "anidap",
+            "anistream", "animex", "justanime", "meguanimes", "animegg",
+        )
+        enabledAnime.filter { it.id in entryNumberedIds }.forEach { scraper ->
+            assertEquals("anilist-entry", scraper.animeEpisodeNumbering, scraper.id)
+        }
+        enabledAnime.filter { it.id in entryNumberedIds }.forEach { scraper ->
+            assertTrue(scraper.filename.isNotBlank(), "${scraper.id} must point to its own adapter")
+        }
+        assertEquals(
+            "season-local",
+            enabledAnime.single { it.id == "animeworld" }.animeEpisodeNumbering,
+        )
+    }
+
     @Test
     fun liveKickAssAnimeUsesPublishedPlayerManifest() = runBlocking {
         assumeTrue(System.getenv("MORROW_LIVE_PROVIDER_TEST") == "1")
@@ -133,30 +186,37 @@ class MorrowProviderContractTest {
         val file = File(System.getenv("MORROW_MIRURO_SCRIPT") ?: "missing-miruro-script")
         assumeTrue("Set MORROW_MIRURO_SCRIPT to the built adapter for integration verification", file.isFile)
         val catalog = """{"data":[{"id":"wrong-title","title":{"english":"Naruto Shippuden"},"format":"TV","episode_count":500},{"id":"correct-title","title":{"english":"Naruto"},"format":"TV","episode_count":null}]}"""
-        val playback = """{"episode_number":7,"tracks":[{"track":"sub","providers":[{"provider":"actual-provider","subtitles":[{"file":"https://example.test/7.vtt","language":"en","label":"English"}],"servers":[{"server":"actual-server","headers":{"Referer":"https://example.test/"},"streams":[{"url":"https://example.test/7.m3u8","format":"hls","quality":"720p"}]}]}]}]}"""
+        // This fixture tests episode matching and metadata propagation, not the
+        // network accessibility of a fake HLS URL. Keep its media type direct
+        // so the adapter's live HLS validator does not wait on example.test.
+        val playback = """{"episode_number":7,"tracks":[{"track":"sub","providers":[{"provider":"actual-provider","subtitles":[{"file":"https://example.test/7.vtt","language":"en","label":"English"}],"servers":[{"server":"actual-server","headers":{"Referer":"https://example.test/"},"streams":[{"url":"https://example.test/7.mp4","format":"mp4","quality":"720p"}]}]}]}]}"""
         val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         upstream.createContext("/") { exchange ->
             val isSearch = exchange.requestURI.path == "/api/v1/anime"
             val json = if (isSearch) catalog else playback
-            val compressed = ByteArrayOutputStream().also { out ->
-                GZIPOutputStream(out).use { it.write(json.toByteArray()) }
-            }.toByteArray()
-            val key = "miruro/catalog".toByteArray()
-            for (i in compressed.indices) compressed[i] = (compressed[i].toInt() xor key[i % key.size].toInt()).toByte()
-            exchange.responseHeaders.add("Content-Type", "application/octet-stream")
-            exchange.sendResponseHeaders(200, compressed.size.toLong())
-            exchange.responseBody.use { it.write(compressed) }
+            val payload = json.toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, payload.size.toLong())
+            exchange.responseBody.use { it.write(payload) }
             exchange.close()
         }
         upstream.start()
         try {
-            val code = file.readText().replace("https://www.miruro.to", "http://127.0.0.1:${upstream.address.port}")
+            // The local fixture tests title/episode matching and result mapping.
+            // Exclude the bundled gzip decoder and serve plain JSON so this test
+            // stays focused on the adapter contract instead of QuickJS parse cost.
+            val source = file.readText()
+            val apiStart = source.indexOf("const MIRURO_BASE =")
+            assertTrue(apiStart >= 0, "Miruro adapter must declare its API base")
+            val code = "const morrowGzip = {};\n" + source.substring(apiStart)
+                .replace("https://miruro.cx", "http://127.0.0.1:${upstream.address.port}")
             suspend fun execute(episode: Int) = PluginRuntime.executePlugin(
                 code = code, tmdbId = "Naruto", mediaType = "tv", season = 1,
                 episode = episode, scraperId = "morrow-miruro-contract", respectSearchPause = false,
+                callContext = mapOf("anilistId" to "123", "animeTitle" to "Naruto", "animeEpisode" to episode.toString()),
             )
             val result = execute(7).single()
-            assertEquals("https://example.test/7.m3u8", result.url)
+            assertEquals("https://example.test/7.mp4", result.url)
             assertEquals("ja", result.language)
             assertEquals("https://example.test/", result.headers?.get("Referer"))
             assertEquals("https://example.test/7.vtt", result.subtitles?.single()?.url)

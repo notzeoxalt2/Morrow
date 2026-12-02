@@ -1,5 +1,6 @@
 package com.nuvio.app.features.home
 
+import co.touchlab.kermit.Logger
 import com.nuvio.app.features.addons.ManagedAddon
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.enabledAddons
@@ -27,103 +28,179 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.atomicfu.atomic
 import kotlin.math.absoluteValue
 import kotlin.random.Random
+import kotlin.time.TimeSource
 
 object HomeRepository {
+    private val log = Logger.withTag("HomeRepository")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private var activeJob: Job? = null
+    private val refreshSequence = atomic(0L)
+    private var requestedRefreshSignature: String? = null
+    private var currentAddonSignature: String? = null
     private var activeRequestKey: String? = null
     private var currentRequestKey: String? = null
     private var currentDefinitions: List<HomeCatalogDefinition> = emptyList()
     private var cachedSections: Map<String, HomeCatalogSection> = emptyMap()
+    private val sectionLoadedAt = mutableMapOf<String, TimeSource.Monotonic.ValueTimeMark>()
     private var cachedCollectionHeroItems: List<MetaPreview> = emptyList()
     private var collectionHeroJob: Job? = null
     private var collectionHeroRequestKey: String? = null
     private var lastPublishedCatalogHeroEmpty: Boolean = true
     private var lastErrorMessage: String? = null
 
-    fun refresh(addons: List<ManagedAddon>, force: Boolean = false) {
+    fun refresh(
+        addons: List<ManagedAddon>,
+        force: Boolean = false,
+        definitions: List<HomeCatalogDefinition>? = null,
+    ) {
         val activeAddons = addons.enabledAddons()
-        val requests = buildHomeCatalogDefinitions(activeAddons)
-        currentDefinitions = requests
-        val requestCacheKeys = requests.mapTo(mutableSetOf(), HomeCatalogDefinition::cacheKey)
-        cachedSections = cachedSections.filterKeys(requestCacheKeys::contains)
-        val requestKey = requests.joinToString(separator = "|", transform = HomeCatalogDefinition::cacheKey)
-        currentRequestKey = requestKey
-
-        if (!force && activeRequestKey == requestKey && _uiState.value.isLoading) return
-        activeRequestKey = requestKey
-
-        if (requests.isEmpty()) {
-            activeJob?.cancel()
-            activeJob = null
-            activeRequestKey = null
-            cachedSections = emptyMap()
-            lastErrorMessage = null
-            publishCurrentState(
-                isLoading = false,
-                requestKey = requestKey,
-            )
-            ensureCollectionHeroFallback(
-                addons = activeAddons,
-                forceRefresh = force,
-                refreshSources = true,
-                requestKey = requestKey,
-            )
-            return
+        val addonSignature = activeAddons.joinToString("|") { addon ->
+            val manifest = addon.manifest
+            listOf(
+                addon.manifestUrl,
+                manifest?.id.orEmpty(),
+                manifest?.version.orEmpty(),
+                addon.userSetName.orEmpty(),
+                manifest?.catalogs.orEmpty().joinToString(",") { "${it.type}:${it.id}:${it.name}" },
+            ).joinToString("\u001f")
         }
-
+        val suppliedRefreshSignature = definitions?.joinToString(
+            separator = "|",
+            transform = HomeCatalogDefinition::cacheKey,
+        )
+        if (
+            !force &&
+            suppliedRefreshSignature != null &&
+            activeJob?.isActive == true &&
+            requestedRefreshSignature == suppliedRefreshSignature
+        ) return
+        if (suppliedRefreshSignature != null) requestedRefreshSignature = suppliedRefreshSignature
+        // Netflix-style personal rows build in the background, independent of addons.
+        PersonalizedHomeRepository.refresh(
+            nowMs = com.nuvio.app.features.watchprogress.WatchProgressClock.nowEpochMs(),
+            force = force,
+        )
+        val sequence = refreshSequence.incrementAndGet()
         activeJob?.cancel()
-        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        activeRequestKey = null
+        currentRequestKey = null
+        val reusableDefinitions = definitions ?: currentDefinitions.takeIf {
+            currentAddonSignature == addonSignature
+        }
+        if (reusableDefinitions != null && currentAddonSignature == addonSignature) {
+            currentDefinitions = reusableDefinitions
+            val keys = reusableDefinitions.mapTo(mutableSetOf(), HomeCatalogDefinition::cacheKey)
+            cachedSections = cachedSections.filterKeys(keys::contains)
+            val requestKey = reusableDefinitions.joinToString("|", transform = HomeCatalogDefinition::cacheKey)
+            currentRequestKey = requestKey
+            activeRequestKey = requestKey
+            publishCurrentState(isLoading = true, requestKey = requestKey)
+        } else {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        }
         activeJob = scope.launch {
+            // Catalog definitions include localized labels. Build them off the UI
+            // dispatcher so large addon collections cannot hitch profile selection
+            // or the first Home frame.
+            val requests = reusableDefinitions ?: buildHomeCatalogDefinitions(activeAddons)
+            if (refreshSequence.value != sequence) return@launch
+            val requestSignature = requests.joinToString(
+                separator = "|",
+                transform = HomeCatalogDefinition::cacheKey,
+            )
+
+            currentDefinitions = requests
+            currentAddonSignature = addonSignature
+            val requestCacheKeys = requests.mapTo(mutableSetOf(), HomeCatalogDefinition::cacheKey)
+            cachedSections = cachedSections.filterKeys(requestCacheKeys::contains)
+            val requestKey = requestSignature
+            currentRequestKey = requestKey
+
+            if (requests.isEmpty()) {
+                activeRequestKey = null
+                cachedSections = emptyMap()
+                lastErrorMessage = null
+                publishCurrentState(
+                    isLoading = false,
+                    requestKey = requestKey,
+                )
+                ensureCollectionHeroFallback(
+                    addons = activeAddons,
+                    forceRefresh = force,
+                    refreshSources = true,
+                    requestKey = requestKey,
+                )
+                return@launch
+            }
+
+            activeRequestKey = requestKey
+            // Repaint compatible in-memory sections immediately while refreshed
+            // catalog requests run. This keeps a same-profile Home refresh useful
+            // while remote catalogs are being revalidated.
+            publishCurrentState(
+                isLoading = true,
+                requestKey = requestKey,
+            )
+
+            val refreshStartedAt = TimeSource.Monotonic.markNow()
+            var firstCatalogResponseLogged = false
+            // Rows fetched moments ago (e.g. before another addon manifest arrived) are
+            // reused instead of refetched, so first launch only loads the new rows.
+            val nowMark = TimeSource.Monotonic.markNow()
             val prioritizedRequests = prioritizeDefinitions(
                 definitions = requests,
                 snapshot = HomeCatalogSettingsRepository.snapshot(),
-            )
+            ).filter { request ->
+                force || cachedSections[request.cacheKey] == null ||
+                    sectionLoadedAt[request.cacheKey]?.let { (nowMark - it) > RECENT_SECTION_REUSE } != false
+            }
             val loadedSections = linkedMapOf<String, HomeCatalogSection>().apply {
                 putAll(cachedSections)
             }
             var firstErrorMessage: String? = null
-            var batchIndex = 0
-
-            prioritizedRequests.chunked(HOME_CATALOG_FETCH_BATCH_SIZE).forEach { batch ->
-                if (activeRequestKey != requestKey) return@launch
-                val results = batch.map { request ->
-                    async {
-                        request to runCatching {
-                            request.toSection(forceRefresh = force)
-                        }
-                    }
-                }.awaitAll()
-
-                if (activeRequestKey != requestKey) return@launch
-
-                results.mapNotNull { (request, result) ->
-                    result.getOrNull()?.let { section -> request.cacheKey to section }
-                }.forEach { (cacheKey, section) ->
-                    loadedSections[cacheKey] = section
+            forEachHomeCatalogResult(
+                requests = prioritizedRequests,
+                maxConcurrent = if (isDesktop) {
+                    DESKTOP_HOME_CATALOG_FETCH_CONCURRENCY
+                } else {
+                    HOME_CATALOG_FETCH_BATCH_SIZE
+                },
+                fetch = { request -> request.toSection(forceRefresh = force) },
+            ) { request, result ->
+                if (refreshSequence.value != sequence || activeRequestKey != requestKey) {
+                    return@forEachHomeCatalogResult
+                }
+                result.getOrNull()?.let { section ->
+                    loadedSections[request.cacheKey] = section
+                    sectionLoadedAt[request.cacheKey] = TimeSource.Monotonic.markNow()
                 }
                 if (firstErrorMessage == null) {
-                    firstErrorMessage = results.firstNotNullOfOrNull { (_, result) ->
-                        result.exceptionOrNull()?.message
+                    firstErrorMessage = result.exceptionOrNull()?.message
+                }
+                if (result.isSuccess && !firstCatalogResponseLogged) {
+                    firstCatalogResponseLogged = true
+                    log.i {
+                        "First home catalog response for ${request.addonName}/${request.catalogId} " +
+                            "arrived in ${refreshStartedAt.elapsedNow()}"
                     }
                 }
                 cachedSections = loadedSections.toMap()
                 lastErrorMessage = firstErrorMessage
-                if (batchIndex == 0 || (batchIndex + 1) % HOME_CATALOG_PUBLISH_INTERVAL == 0) {
+                if (result.isSuccess) {
                     publishCurrentState(
                         isLoading = true,
                         requestKey = requestKey,
                     )
                 }
-                batchIndex++
             }
 
-            if (activeRequestKey != requestKey) return@launch
+            if (refreshSequence.value != sequence || activeRequestKey != requestKey) return@launch
 
             cachedSections = loadedSections.toMap()
             lastErrorMessage = firstErrorMessage
@@ -132,6 +209,10 @@ object HomeRepository {
                 isLoading = false,
                 requestKey = requestKey,
             )
+            log.i {
+                "Home catalog refresh finished for ${requests.size} catalogs, " +
+                    "${cachedSections.size} cached sections in ${refreshStartedAt.elapsedNow()}"
+            }
             ensureCollectionHeroFallback(
                 addons = activeAddons,
                 forceRefresh = force,
@@ -139,6 +220,11 @@ object HomeRepository {
                 requestKey = requestKey,
             )
         }
+    }
+
+    /** Re-publish the current state (used when personal rows finish building). */
+    internal fun republish() {
+        publishCurrentState(isLoading = _uiState.value.isLoading, requestKey = currentRequestKey)
     }
 
     fun applyCurrentSettings() {
@@ -155,16 +241,42 @@ object HomeRepository {
     }
 
     fun clear() {
+        refreshSequence.incrementAndGet()
+        requestedRefreshSignature = null
         activeJob?.cancel()
         activeJob = null
         activeRequestKey = null
         currentRequestKey = null
         currentDefinitions = emptyList()
+        currentAddonSignature = null
         cachedSections = emptyMap()
         cachedCollectionHeroItems = emptyList()
         collectionHeroJob?.cancel()
         collectionHeroJob = null
         collectionHeroRequestKey = null
+        lastPublishedCatalogHeroEmpty = true
+        lastErrorMessage = null
+        _uiState.value = HomeUiState()
+    }
+
+    /**
+     * Cancel work owned by the outgoing profile but retain public catalog pages.
+     * The next refresh filters these by the new profile's exact catalog definitions
+     * and republishes matching pages immediately before revalidating them.
+     */
+    fun prepareForProfileSwitch() {
+        refreshSequence.incrementAndGet()
+        requestedRefreshSignature = null
+        activeJob?.cancel()
+        activeJob = null
+        activeRequestKey = null
+        currentRequestKey = null
+        // Keep the last public catalog definition set alongside its cached pages.
+        // refresh() reuses it only when the new profile has the same addon signature.
+        collectionHeroJob?.cancel()
+        collectionHeroJob = null
+        collectionHeroRequestKey = null
+        cachedCollectionHeroItems = emptyList()
         lastPublishedCatalogHeroEmpty = true
         lastErrorMessage = null
         _uiState.value = HomeUiState()
@@ -214,10 +326,13 @@ object HomeRepository {
             emptyList()
         }
 
+        val personalSections = PersonalizedHomeRepository.sections.value
+            .map { section -> section.withReleaseFilter() }
+            .filter { section -> section.items.isNotEmpty() }
         val nextState = HomeUiState(
             isLoading = isLoading,
             heroItems = heroItems,
-            sections = sections,
+            sections = personalSections + sections,
             errorMessage = if (sections.isEmpty()) lastErrorMessage else null,
         )
         if (_uiState.value != nextState) _uiState.value = nextState
@@ -462,13 +577,16 @@ object HomeRepository {
 }
 
 private const val HOME_HERO_ITEM_LIMIT = 8
+private val RECENT_SECTION_REUSE = kotlin.time.Duration.parse("90s")
 private const val HOME_COLLECTION_HERO_SOURCE_LIMIT = 6
 private const val HOME_COLLECTION_HERO_SOURCE_ITEM_LIMIT = 8
 private const val HOME_CATALOG_FETCH_BATCH_SIZE = 4
+private const val DESKTOP_HOME_CATALOG_FETCH_CONCURRENCY = 8
 private const val HOME_CATALOG_PREVIEW_FETCH_LIMIT = 18
-private const val DESKTOP_HOME_CATALOG_PREVIEW_FETCH_LIMIT = 64
-private const val DESKTOP_HOME_CATALOG_PREVIEW_MAX_PAGES = 4
-private const val HOME_CATALOG_PUBLISH_INTERVAL = 2
+// Keep the desktop first paint to the same compact preview as other targets. Long
+// paged walks belong to the catalog screen, not the initial Home refresh.
+private const val DESKTOP_HOME_CATALOG_PREVIEW_FETCH_LIMIT = HOME_CATALOG_PREVIEW_FETCH_LIMIT
+private const val DESKTOP_HOME_CATALOG_PREVIEW_MAX_PAGES = 2
 
 private fun prioritizeDefinitions(
     definitions: List<HomeCatalogDefinition>,

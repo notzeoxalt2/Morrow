@@ -1,0 +1,310 @@
+# Snapshot 2026-10-29 plus IMDb cartoon regressions added 2026-11-23. 156 AniList anime (147 series, 9 films); 75 TVMaze series, one IMDb cartoon series; 75 IMDb movies, one animated movie. Series season/local/absolute coordinates were refreshed from exact AniZip episode records on 2026-10-29.
+kind	ID	title	season	episode	absolute	numbering	source	entryEpisode
+anime-series	anilist:16498	Attack on Titan	1	25	25	absolute	AniList + AniZip	25
+anime-series	anilist:101922	Demon Slayer: Kimetsu no Yaiba	1	26	26	absolute	AniList + AniZip	26
+anime-series	anilist:113415	JUJUTSU KAISEN	1	24	24	season-local	AniList + AniZip	24
+anime-series	anilist:1535	Death Note	1	37	37	season-local	AniList + AniZip	37
+anime-series	anilist:21459	My Hero Academia	1	13	13	season-local	AniList + AniZip	13
+anime-series	anilist:11061	Hunter x Hunter (2011)	3	12	148	season-local	AniList + AniZip	148
+anime-series	anilist:21087	One-Punch Man	1	12	17	season-local	AniList + AniZip	12
+anime-series	anilist:21	ONE PIECE	1	1	1	season-local	AniList + AniZip	1
+anime-series	anilist:20605	Tokyo Ghoul	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:20958	Attack on Titan Season 2	2	12	37	absolute	AniList + AniZip	12
+anime-series	anilist:5114	Fullmetal Alchemist: Brotherhood	1	64	67	absolute	AniList + AniZip	64
+anime-series	anilist:20	Naruto	5	41	220	absolute	AniList + AniZip	220
+anime-series	anilist:11757	Sword Art Online	1	25	25	season-local	AniList + AniZip	25
+anime-film	anilist:20954	A Silent Voice					AniList	
+anime-film	anilist:21519	Your Name.					AniList	
+anime-series	anilist:99147	Attack on Titan Season 3	3	12	49	season-local	AniList + AniZip	12
+anime-series	anilist:21856	My Hero Academia Season 2	2	25	38	absolute	AniList + AniZip	25
+anime-series	anilist:110277	Attack on Titan Final Season	4	16	75	season-local	AniList + AniZip	16
+anime-series	anilist:127230	Chainsaw Man	1	12	12	absolute	AniList + AniZip	12
+anime-series	anilist:101759	The Promised Neverland	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:20755	Assassination Classroom	1	22	22	season-local	AniList + AniZip	22
+anime-series	anilist:21507	Mob Psycho 100	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:21355	Re:ZERO -Starting Life in Another World-	1	25	25	season-local	AniList + AniZip	25
+anime-series	anilist:20665	Your lie in April	1	22	22	season-local	AniList + AniZip	22
+anime-series	anilist:104578	Attack on Titan Season 3 Part 2	3	22	59	absolute	AniList + AniZip	10
+anime-series	anilist:1735	Naruto: Shippuden	22	42	500	season-local	AniList + AniZip	500
+anime-series	anilist:21234	ERASED	1	12	12	absolute	AniList + AniZip	12
+anime-series	anilist:100166	My Hero Academia Season 3	3	25	63	absolute	AniList + AniZip	25
+anime-series	anilist:9253	Steins;Gate	1	24	24	season-local	AniList + AniZip	24
+anime-series	anilist:97940	Black Clover	1	170	170	absolute	AniList + AniZip	170
+anime-series	anilist:20464	HAIKYU!!	1	25	25	absolute	AniList + AniZip	25
+anime-series	anilist:101291	Rascal Does Not Dream of Bunny Girl Senpai	1	13	13	season-local	AniList + AniZip	13
+anime-series	anilist:140960	SPY x FAMILY	1	12	12	absolute	AniList + AniZip	12
+anime-series	anilist:101921	Kaguya-sama: Love is War	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:105333	Dr. STONE	1	24	24	season-local	AniList + AniZip	24
+anime-series	anilist:101348	Vinland Saga	1	24	24	absolute	AniList + AniZip	24
+anime-series	anilist:21827	Violet Evergarden	1	13	13	season-local	AniList + AniZip	13
+anime-series	anilist:124080	Horimiya	1	13	13	absolute	AniList + AniZip	13
+anime-series	anilist:4224	Toradora!	1	25	25	absolute	AniList + AniZip	25
+anime-series	anilist:19815	No Game, No Life	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:20613	Akame ga Kill!	1	24	24	season-local	AniList + AniZip	24
+anime-series	anilist:20447	Noragami	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:104276	My Hero Academia Season 4	4	25	88	absolute	AniList + AniZip	25
+anime-series	anilist:20789	The Seven Deadly Sins	1	24	24	season-local	AniList + AniZip	24
+anime-series	anilist:269	Bleach	16	24	366	season-local	AniList + AniZip	366
+anime-series	anilist:21202	KONOSUBA -God's blessing on this wonderful world!	1	10	10	absolute	AniList + AniZip	10
+anime-film	anilist:112151	Demon Slayer -Kimetsu no Yaiba- The Movie: Mugen Train					AniList	
+anime-series	anilist:1575	Code Geass: Lelouch of the Rebellion	1	25	26	season-local	AniList + AniZip	25
+anime-series	anilist:99423	DARLING in the FRANXX	1	24	24	season-local	AniList + AniZip	24
+anime-series	anilist:20623	Parasyte -the maxim-	1	24	24	season-local	AniList + AniZip	24
+anime-series	anilist:30	Neon Genesis Evangelion	1	26	26	absolute	AniList + AniZip	26
+anime-series	anilist:145064	JUJUTSU KAISEN Season 2	2	23	47	absolute	AniList + AniZip	23
+anime-series	anilist:154587	Frieren: Beyond Journey’s End	1	28	28	season-local	AniList + AniZip	28
+anime-series	anilist:142329	Demon Slayer: Kimetsu no Yaiba Entertainment District Arc	3	11	44	season-local	AniList + AniZip	11
+anime-series	anilist:105310	Fire Force	1	24	24	absolute	AniList + AniZip	24
+anime-film	anilist:199	Spirited Away					AniList	
+anime-series	anilist:14719	JoJo's Bizarre Adventure (TV)	1	26	26	season-local	AniList + AniZip	26
+anime-series	anilist:1	Cowboy Bebop	1	26	26	season-local	AniList + AniZip	26
+anime-series	anilist:97668	One-Punch Man Season 2	2	12	36	absolute	AniList + AniZip	12
+anime-series	anilist:20931	Death Parade	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:101280	That Time I Got Reincarnated as a Slime	1	24	24	absolute	AniList + AniZip	24
+anime-series	anilist:108465	Mushoku Tensei: Jobless Reincarnation	1	11	11	season-local	AniList + AniZip	11
+anime-series	anilist:99263	The Rising of the Shield Hero	1	25	25	season-local	AniList + AniZip	25
+anime-series	anilist:9919	Blue Exorcist	1	25	25	season-local	AniList + AniZip	25
+anime-series	anilist:98314	Kakegurui	1	12	12	absolute	AniList + AniZip	12
+anime-series	anilist:151807	Solo Leveling	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:20594	Sword Art Online II	2	24	49	absolute	AniList + AniZip	24
+anime-series	anilist:101338	Mob Psycho 100 II	2	13	25	absolute	AniList + AniZip	13
+anime-series	anilist:98659	Classroom of the Elite	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:120120	Tokyo Revengers	1	24	24	absolute	AniList + AniZip	24
+anime-series	anilist:131681	Attack on Titan Final Season Part 2	4	28	87	season-local	AniList + AniZip	12
+anime-series	anilist:6547	Angel Beats!	1	13	15	season-local	AniList + AniZip	13
+anime-film	anilist:131573	JUJUTSU KAISEN 0					AniList	
+anime-series	anilist:112641	Kaguya-sama: Love is War?	2	12	24	season-local	AniList + AniZip	12
+anime-series	anilist:20997	Charlotte	1	13	14	season-local	AniList + AniZip	13
+anime-series	anilist:132405	My Dress-Up Darling	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:10620	The Future Diary	1	26	26	absolute	AniList + AniZip	26
+anime-series	anilist:21311	Bungo Stray Dogs	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:117193	My Hero Academia Season 5	5	25	113	season-local	AniList + AniZip	25
+anime-series	anilist:18679	Kill la Kill	1	24	24	season-local	AniList + AniZip	24
+anime-series	anilist:20850	Tokyo Ghoul √A	2	12	24	absolute	AniList + AniZip	12
+anime-series	anilist:20832	Overlord	1	13	13	absolute	AniList + AniZip	13
+anime-series	anilist:97986	Made in Abyss	1	13	13	absolute	AniList + AniZip	13
+anime-series	anilist:20923	Food Wars!	1	24	24	season-local	AniList + AniZip	23
+anime-series	anilist:20992	HAIKYU!! 2nd Season	2	25	52	absolute	AniList + AniZip	25
+anime-series	anilist:120377	Cyberpunk: Edgerunners	1	10	10	season-local	AniList + AniZip	10
+anime-series	anilist:20920	Is It Wrong to Try to Pick Up Girls in a Dungeon?	1	13	13	absolute	AniList + AniZip	13
+anime-series	anilist:15809	The Devil is a Part-Timer!	1	13	13	season-local	AniList + AniZip	13
+anime-series	anilist:3588	Soul Eater	1	51	51	absolute	AniList + AniZip	51
+anime-series	anilist:9989	Anohana: The Flower We Saw That Day	1	11	11	season-local	AniList + AniZip	11
+anime-series	anilist:171018	DAN DA DAN	1	12	12	absolute	AniList + AniZip	12
+anime-series	anilist:11111	Another	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:14813	My Teen Romantic Comedy SNAFU	1	13	13	season-local	AniList + AniZip	13
+anime-series	anilist:108632	Re:ZERO -Starting Life in Another World- Season 2	2	13	38	absolute	AniList + AniZip	13
+anime-series	anilist:2001	Gurren Lagann	1	27	27	season-local	AniList + AniZip	27
+anime-series	anilist:6702	Fairy Tail	4	25	175	absolute	AniList + AniZip	175
+anime-series	anilist:21699	KONOSUBA -God's blessing on this wonderful world! 2	2	10	21	season-local	AniList + AniZip	10
+anime-film	anilist:99750	I Want to Eat Your Pancreas					AniList	
+anime-series	anilist:145139	Demon Slayer: Kimetsu no Yaiba Swordsmith Village Arc	4	11	55	season-local	AniList + AniZip	11
+anime-series	anilist:101347	Dororo	1	24	24	season-local	AniList + AniZip	24
+anime-series	anilist:21170	Assassination Classroom Second Season	2	25	47	absolute	AniList + AniZip	25
+anime-series	anilist:128893	Hell’s Paradise	1	13	13	season-local	AniList + AniZip	13
+anime-film	anilist:431	Howl‘s Moving Castle					AniList	
+anime-series	anilist:2904	Code Geass: Lelouch of the Rebellion R2	2	25	51	absolute	AniList + AniZip	25
+anime-series	anilist:129874	Demon Slayer: Kimetsu no Yaiba Mugen Train Arc	2	7	33	absolute	AniList + AniZip	7
+anime-series	anilist:21698	HAIKYU!! 3rd Season	3	10	62	absolute	AniList + AniZip	10
+anime-series	anilist:21804	The Disastrous Life of Saiki K.	1	120	120	absolute	AniList (AniZip coordinate unavailable)	120
+anime-film	anilist:106286	Weathering With You					AniList	
+anime-series	anilist:13601	PSYCHO-PASS	1	22	22	season-local	AniList + AniZip	22
+anime-series	anilist:14741	Love, Chunibyo & Other Delusions	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:98460	Devilman Crybaby	1	10	10	absolute	AniList + AniZip	10
+anime-series	anilist:12189	Hyouka	1	22	23	season-local	AniList + AniZip	22
+anime-series	anilist:10087	Fate/Zero	1	13	13	season-local	AniList + AniZip	13
+anime-series	anilist:20474	JoJo's Bizarre Adventure: Stardust Crusaders	2	24	50	absolute	AniList + AniZip	24
+anime-series	anilist:19	Monster	1	74	74	season-local	AniList + AniZip	74
+anime-series	anilist:5081	Bakemonogatari	1	15	15	season-local	AniList + AniZip	S3
+anime-series	anilist:115230	Tower of God	1	13	13	absolute	AniList + AniZip	13
+anime-series	anilist:113936	Dr. STONE: STONE WARS	2	11	35	absolute	AniList + AniZip	11
+anime-series	anilist:161645	The Apothecary Diaries	1	24	24	season-local	AniList + AniZip	24
+anime-series	anilist:150672	OSHI NO KO	1	11	11	absolute	AniList + AniZip	11
+anime-series	anilist:142838	SPY x FAMILY Cour 2	1	25	25	absolute	AniList + AniZip	13
+anime-series	anilist:21776	Miss Kobayashi's Dragon Maid	1	13	13	absolute	AniList + AniZip	13
+anime-series	anilist:20829	Seraph of the End: Vampire Reign	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:99578	Wotakoi: Love is Hard for Otaku	1	11	11	absolute	AniList + AniZip	11
+anime-series	anilist:127720	Mushoku Tensei: Jobless Reincarnation Cour 2	1	23	24	absolute	AniList + AniZip	12
+anime-series	anilist:137822	BLUE LOCK	1	24	24	absolute	AniList + AniZip	24
+anime-series	anilist:9756	Puella Magi Madoka Magica	1	12	12	absolute	AniList + AniZip	12
+anime-series	anilist:116589	86 EIGHTY-SIX	1	11	11	season-local	AniList + AniZip	11
+anime-series	anilist:103572	The Quintessential Quintuplets	1	12	12	absolute	AniList + AniZip	12
+anime-series	anilist:108511	That Time I Got Reincarnated as a Slime Season 2	2	12	36	season-local	AniList + AniZip	12
+anime-series	anilist:133965	Komi Can’t Communicate	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:108725	The Promised Neverland Season 2	2	11	24	season-local	AniList + AniZip	11
+anime-series	anilist:130298	The Eminence in Shadow	1	20	20	absolute	AniList + AniZip	20
+anime-series	anilist:114535	To Your Eternity	1	20	20	season-local	AniList + AniZip	20
+anime-series	anilist:21450	JoJo's Bizarre Adventure: Diamond is Unbreakable	3	39	113	absolute	AniList + AniZip	39
+anime-series	anilist:11617	High School DxD	1	12	12	season-local	AniList + AniZip	12
+anime-series	anilist:176496	Solo Leveling Season 2 -Arise from the Shadow-	2	13	25	absolute	AniList + AniZip	13
+anime-series	anilist:105334	Fruits Basket (2019)	1	25	25	absolute	AniList + AniZip	25
+anime-series	anilist:119661	Re:ZERO -Starting Life in Another World- Season 2 Part 2	2	25	50	season-local	AniList (AniZip coordinate unavailable)	25
+anime-series	anilist:21128	Noragami Aragoto	2	13	25	absolute	AniList (AniZip coordinate unavailable)	13
+anime-series	anilist:100388	BANANA FISH	1	24	24	absolute	AniList (AniZip coordinate unavailable)	24
+anime-series	anilist:113813	Rent-a-Girlfriend	1	12	12	season-local	AniList (AniZip coordinate unavailable)	12
+anime-series	anilist:100240	Tokyo Ghoul:re	3	12	36	absolute	AniList (AniZip coordinate unavailable)	12
+anime-series	anilist:101165	GOBLIN SLAYER	1	12	12	season-local	AniList (AniZip coordinate unavailable)	12
+anime-film	anilist:164	Princess Mononoke					AniList	
+anime-series	anilist:114236	Fire Force Season 2	2	24	48	absolute	AniList (AniZip coordinate unavailable)	24
+anime-series	anilist:102883	JoJo's Bizarre Adventure: Golden Wind	4	39	152	season-local	AniList (AniZip coordinate unavailable)	39
+anime-series	anilist:2167	Clannad	1	23	23	season-local	AniList (AniZip coordinate unavailable)	23
+anime-series	anilist:116006	The God of High School	1	13	13	absolute	AniList (AniZip coordinate unavailable)	13
+anime-series	anilist:918	Gintama	4	51	201	absolute	AniList (AniZip coordinate unavailable)	51
+tv-series	imdb:tt1839578	Person of Interest	5	13		season-local	TVMaze	
+tv-series	imdb:tt2365946	Bitten	3	10		season-local	TVMaze	
+tv-series	imdb:tt2193021	Arrow	8	10		season-local	TVMaze	
+tv-series	imdb:tt1553656	Under the Dome	3	13		season-local	TVMaze	
+tv-series	imdb:tt2356777	True Detective	4	6		season-local	TVMaze	
+tv-series	imdb:tt2661044	The 100	7	16		season-local	TVMaze	
+tv-series	imdb:tt1327801	Glee	6	13		season-local	TVMaze	
+tv-series	imdb:tt1796960	Homeland	8	12		season-local	TVMaze	
+tv-series	imdb:tt1837642	Revenge	4	23		season-local	TVMaze	
+tv-series	imdb:tt1830617	Grimm	6	13		season-local	TVMaze	
+tv-series	imdb:tt3749900	Gotham	5	12		season-local	TVMaze	
+tv-series	imdb:tt3107288	The Flash	9	13		season-local	TVMaze	
+tv-series	imdb:tt1429449	Lost Girl	5	16		season-local	TVMaze	
+tv-series	imdb:tt1954347	Continuum	4	6		season-local	TVMaze	
+tv-series	imdb:tt3489184	Constantine	1	13		season-local	TVMaze	
+tv-series	imdb:tt2628232	Penny Dreadful	3	9		season-local	TVMaze	
+tv-series	imdb:tt0285335	The Amazing Race	38	12		season-local	TVMaze	
+tv-series	imdb:tt0460681	Supernatural	15	20		season-local	TVMaze	
+tv-series	imdb:tt2654620	The Strain	4	10		season-local	TVMaze	
+tv-series	imdb:tt2402207	The Last Ship	5	10		season-local	TVMaze	
+tv-series	imdb:tt0844441	True Blood	7	10		season-local	TVMaze	
+tv-series	imdb:tt2802008	Once Upon a Time in Wonderland	1	13		season-local	TVMaze	
+tv-series	imdb:tt1600194	Hawaii Five-0	10	22		season-local	TVMaze	
+tv-series	imdb:tt0325547	Hellsing	1	13		season-local	TVMaze	
+tv-series	imdb:tt0495212	Hellsing Ultimate	1	10		season-local	TVMaze	
+tv-series	imdb:tt0318871	Berserk	1	25		season-local	TVMaze	
+tv-series	imdb:tt0904208	Californication	7	12		season-local	TVMaze	
+tv-series	imdb:tt2306299	Vikings	6	20		season-local	TVMaze	
+tv-series	imdb:tt1844624	American Horror Story	13	13		season-local	TVMaze	
+tv-series	imdb:tt2364582	Marvel's Agents of S.H.I.E.L.D.	7	13		season-local	TVMaze	
+tv-series	imdb:tt2802850	Fargo	5	10		season-local	TVMaze	
+tv-series	imdb:tt2309295	Hemlock Grove	3	10		season-local	TVMaze	
+tv-series	imdb:tt2758950	Helix	2	13		season-local	TVMaze	
+tv-series	imdb:tt1637727	The Killing	4	6		season-local	TVMaze	
+tv-series	imdb:tt3552166	Intruders	1	8		season-local	TVMaze	
+tv-series	imdb:tt3843168	Z Nation	5	13		season-local	TVMaze	
+tv-series	imdb:tt2647586	Resurrection	2	13		season-local	TVMaze	
+tv-series	imdb:tt0877057	Death Note	1	37		season-local	TVMaze	
+tv-series	imdb:tt1828327	Last Man Standing	9	21		season-local	TVMaze	
+tv-series	imdb:tt2647544	Sleepy Hollow	4	13		season-local	TVMaze	
+tv-series	imdb:tt3006802	Outlander	8	10		season-local	TVMaze	
+tv-series	imdb:tt3514324	Scorpion	4	22		season-local	TVMaze	
+tv-series	imdb:tt3560084	NCIS: New Orleans	7	16		season-local	TVMaze	
+tv-series	imdb:tt3487382	Forever	1	22		season-local	TVMaze	
+tv-series	imdb:tt2288064	Witches of East End	2	13		season-local	TVMaze	
+tv-series	imdb:tt3501074	Madam Secretary	6	10		season-local	TVMaze	
+tv-series	imdb:tt2467372	Brooklyn Nine-Nine	8	10		season-local	TVMaze	
+tv-series	imdb:tt3314228	The Lottery	1	10		season-local	TVMaze	
+tv-series	imdb:tt2937900	The Knick	2	10		season-local	TVMaze	
+tv-series	imdb:tt3205802	How to Get Away with Murder	6	15		season-local	TVMaze	
+tv-series	imdb:tt2281375	Nashville	6	16		season-local	TVMaze	
+tv-series	imdb:tt2402137	Legends	2	10		season-local	TVMaze	
+tv-series	imdb:tt3576794	Red Band Society	1	13		season-local	TVMaze	
+tv-series	imdb:tt2805096	Chicago P.D.	13	21		season-local	TVMaze	
+tv-series	imdb:tt3487356	black-ish	8	13		season-local	TVMaze	
+tv-series	imdb:tt1826940	New Girl	7	8		season-local	TVMaze	
+tv-series	imdb:tt2261391	Chicago Fire	14	21		season-local	TVMaze	
+tv-series	imdb:tt0364845	NCIS	23	20		season-local	TVMaze	
+tv-series	imdb:tt2234222	Orphan Black	5	10		season-local	TVMaze	
+tv-series	imdb:tt2632424	The Originals	5	13		season-local	TVMaze	
+tv-series	imdb:tt1405406	The Vampire Diaries	8	16		season-local	TVMaze	
+tv-series	imdb:tt2384811	Utopia	2	6		season-local	TVMaze	
+tv-series	imdb:tt0460627	Bones	12	12		season-local	TVMaze	
+tv-series	imdb:tt0898266	The Big Bang Theory	12	24		season-local	TVMaze	
+tv-series	imdb:tt0413573	Grey's Anatomy	23	13		season-local	TVMaze	
+tv-series	imdb:tt1219024	Castle	8	22		season-local	TVMaze	
+tv-series	imdb:tt2741602	The Blacklist	10	22		season-local	TVMaze	
+tv-series	imdb:tt1839337	The Voice	30	17		season-local	TVMaze	
+tv-series	imdb:tt0463398	Dancing with the Stars	35	13		season-local	TVMaze	
+tv-series	imdb:tt1378167	NCIS: Los Angeles	14	21		season-local	TVMaze	
+tv-series	imdb:tt1520211	The Walking Dead	11	24		season-local	TVMaze	
+tv-series	imdb:tt1699748	Hell on Wheels	5	14		season-local	TVMaze	
+tv-series	imdb:tt2211129	The Mindy Project	6	10		season-local	TVMaze	
+tv-series	imdb:tt1442464	The Middle	9	24		season-local	TVMaze	
+tv-series	imdb:tt1124373	Sons of Anarchy	7	13		season-local	TVMaze	
+movie	imdb:tt0035423	Kate & Leopold					IMDb	
+movie	imdb:tt0062336	The Tango of the Widower and Its Distorting Mirror					IMDb	
+movie	imdb:tt0065414	Appunti per un romanzo sull'immondezza					IMDb	
+movie	imdb:tt0069049	The Other Side of the Wind					IMDb	
+movie	imdb:tt0070596	Socialist Realism					IMDb	
+movie	imdb:tt0077684	Histórias de Combóios em Portugal					IMDb	
+movie	imdb:tt0080065	Up River					IMDb	
+movie	imdb:tt0082328	Embodiment of Evil					IMDb	
+movie	imdb:tt0083612	The Prom					IMDb	
+movie	imdb:tt0088751	The Naked Monster					IMDb	
+movie	imdb:tt0088837	Hamara Shahar - Bombay, Our City					IMDb	
+movie	imdb:tt0096056	Crime and Punishment					IMDb	
+movie	imdb:tt0097304	Everything's for You					IMDb	
+movie	imdb:tt0097767	Loading Ludwig					IMDb	
+movie	imdb:tt0100275	The Wandering Soap Opera					IMDb	
+movie	imdb:tt0101901	For Parents Only					IMDb	
+movie	imdb:tt0102362	Istota					IMDb	
+movie	imdb:tt0102559	Novel Desires					IMDb	
+movie	imdb:tt0104255	Das Fest des Huhnes					IMDb	
+movie	imdb:tt0107035	The Goodbye Bird					IMDb	
+movie	imdb:tt0107583	The Misfits - 30 Years of Fluxus					IMDb	
+movie	imdb:tt0108511	Die Wahlkämpfer					IMDb	
+movie	imdb:tt0108549	West from North Goes South					IMDb	
+movie	imdb:tt0109173	Auf allen Meeren					IMDb	
+movie	imdb:tt0110476	Master i Margarita					IMDb	
+movie	imdb:tt0111414	A Thin Life					IMDb	
+movie	imdb:tt0111463	Totschweigen					IMDb	
+movie	imdb:tt0112912	Dune 7					IMDb	
+movie	imdb:tt0112989	Európa messze van					IMDb	
+movie	imdb:tt0113026	The Fantasticks					IMDb	
+movie	imdb:tt0113092	For the Cause					IMDb	
+movie	imdb:tt0113156	Gentleman's Bet					IMDb	
+movie	imdb:tt0113506	Justifiable Homicide					IMDb	
+movie	imdb:tt0113601	Lap Dancer					IMDb	
+movie	imdb:tt0114025	The Killer Inside					IMDb	
+movie	imdb:tt0114447	The Silent Force					IMDb	
+movie	imdb:tt0114619	Target of Seduction					IMDb	
+movie	imdb:tt0114722	3 noches					IMDb	
+movie	imdb:tt0115686	Biriken					IMDb	
+movie	imdb:tt0115937	Consequence					IMDb	
+movie	imdb:tt0116391	Gang					IMDb	
+movie	imdb:tt0116628	The Incorporated					IMDb	
+movie	imdb:tt0116637	The Inner Sanctuary					IMDb	
+movie	imdb:tt0116748	Karobaar					IMDb	
+movie	imdb:tt0116991	Mariette in Ecstasy					IMDb	
+movie	imdb:tt0117163	Neon Signs					IMDb	
+movie	imdb:tt0117743	Still Waters Burn					IMDb	
+movie	imdb:tt0117825	Talaashi					IMDb	
+movie	imdb:tt0117915	Timelock					IMDb	
+movie	imdb:tt0118141	What Is It?					IMDb	
+movie	imdb:tt0118154	White Hotel					IMDb	
+movie	imdb:tt0118578	Albela					IMDb	
+movie	imdb:tt0118589	Glitter					IMDb	
+movie	imdb:tt0118652	The Attic Expeditions					IMDb	
+movie	imdb:tt0118656	Murderers					IMDb	
+movie	imdb:tt0118694	In the Mood for Love					IMDb	
+movie	imdb:tt0118710	Beyond the Pale					IMDb	
+movie	imdb:tt0118852	Chinese Coffee					IMDb	
+movie	imdb:tt0118911	Fandango					IMDb	
+movie	imdb:tt0118926	The Dancer Upstairs					IMDb	
+movie	imdb:tt0118995	Do nebicka					IMDb	
+movie	imdb:tt0119004	Don's Plum					IMDb	
+movie	imdb:tt0119231	The Junior Defenders					IMDb	
+movie	imdb:tt0119233	Guarded Secrets					IMDb	
+movie	imdb:tt0119273	Heavy Metal 2000					IMDb	
+movie	imdb:tt0119354	Illusions of Sin					IMDb	
+movie	imdb:tt0119495	Love 101					IMDb	
+movie	imdb:tt0119727	The Policewoman					IMDb	
+movie	imdb:tt0119806	Nothing Sacred					IMDb	
+movie	imdb:tt0119866	Passionnément					IMDb	
+movie	imdb:tt0119966	Pushing the Envelope					IMDb	
+movie	imdb:tt0119970	My Apocalypse					IMDb	
+movie	imdb:tt0119980	Random Shooting in L.A.					IMDb	
+movie	imdb:tt0120117	Shikari					IMDb	
+movie	imdb:tt0120163	Song of Hiawatha					IMDb	
+anime-series	anilist:142853	Tokyo Revengers: Seiya Kessen-hen	2	13	37	absolute	AniList + AniZip	13
+anime-series	anilist:163329	Tokyo Revengers: Tenjiku-hen	3	13	50	absolute	AniList + AniZip	13
+anime-series	anilist:178083	Tokyo Revengers: Santen Sensou-hen	4	1	51	absolute	AniList + AniZip	1
+anime-series	anilist:178083	Tokyo Revengers: Santen Sensou-hen	4	13	63	absolute	AniList + AniZip	13
+anime-series	anilist:163134	Re:ZERO -Starting Life in Another World- Season 3	3	16	66	absolute	AniList + AniZip	16
+anime-series	anilist:189046	Re:ZERO -Starting Life in Another World- Season 4	4	19	85	absolute	AniList + AniZip	19
+tv-series	imdb:tt0760437	Ben 10	4	13		season-local	IMDb	13
+movie	imdb:tt29402528	Doraemon the Movie: Nobita's Earth Symphony					IMDb	

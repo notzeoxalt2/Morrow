@@ -55,12 +55,21 @@ internal fun availableAvatarCatalog(
     hasMemberAccess: Boolean,
 ): List<AvatarCatalogItem> = standardCatalog + if (hasMemberAccess) memberCatalog else emptyList()
 
+internal fun withBundledAvatarCatalog(standardCatalog: List<AvatarCatalogItem>): List<AvatarCatalogItem> {
+    val netflix = NetflixAvatars.DEFAULT_CATALOG.map { avatar ->
+        avatar.copy(category = "Netflix · ${avatar.category}")
+    }
+    val bundled = netflix + CrunchyrollAvatars.DEFAULT_CATALOG
+    val bundledIds = bundled.mapTo(mutableSetOf()) { it.id }
+    return (bundled + standardCatalog.filterNot { it.id in bundledIds }).distinctBy { it.id }
+}
+
 object AvatarRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val log = Logger.withTag("AvatarRepository")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    private val _avatars = MutableStateFlow<List<AvatarCatalogItem>>(NetflixAvatars.DEFAULT_CATALOG)
+    private val _avatars = MutableStateFlow(withBundledAvatarCatalog(emptyList()))
     val avatars: StateFlow<List<AvatarCatalogItem>> = _avatars.asStateFlow()
 
     private var standardCatalog = NetflixAvatars.DEFAULT_CATALOG
@@ -267,7 +276,7 @@ object AvatarRepository {
 
     private fun publishCatalog() {
         _avatars.value = availableAvatarCatalog(
-            standardCatalog = standardCatalog,
+            standardCatalog = withBundledAvatarCatalog(standardCatalog),
             memberCatalog = memberCatalog,
             hasMemberAccess = hasMemberAccess,
         )

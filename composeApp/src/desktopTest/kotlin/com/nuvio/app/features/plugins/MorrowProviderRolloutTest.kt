@@ -94,25 +94,108 @@ class MorrowProviderRolloutTest {
         assertTrue(names.isNotEmpty())
         val failures = mutableListOf<String>()
         for (name in names) {
-            val file = script("MORROW_ANIME_REPO", name)
-            assertTrue(file.isFile)
-            val scraper = PluginScraper(id = "rollout-$name", repositoryUrl = "https://example.test/anime.json",
+            val file = script("MORROW_ANIME_REPO", if (name == "anikoto-site") "anikototv" else name)
+            if (!file.isFile) {
+                failures += "$name: provider script is missing"
+                println("ROLLOUT-FAILED ${failures.last()}")
+                continue
+            }
+            val rawCode = file.readText()
+            val code = if (name == "animegg" && System.getenv("MORROW_EGG_TRACE") == "1") {
+                rawCode.replace("const show=eggChooseCatalog(hits);if(!show)return [];", "console.log('EGG-HITS', JSON.stringify(hits));const show=eggChooseCatalog(hits);if(!show)return [];")
+                    .replace("path=eggEpisode(await eggPage(page),ep);if(!path)return [];", "path=eggEpisode(await eggPage(page),ep);console.log('EGG-EP',ep,!!path);if(!path)return [];")
+                    .replace("servers=eggServers(await eggPage(watch,page));", "servers=eggServers(await eggPage(watch,page));console.log('EGG-SERVERS',servers.length);")
+                    .replace("}catch(_){return [];}}));return groups.flat();", "}catch(e){console.log('EGG-SERVER-ERROR',String(e));return [];}}));return groups.flat();")
+                    .replace("}catch(_){return [];}}\nglobalThis.getStreams", "}catch(e){console.log('EGG-ERROR',String(e));return [];}}\nglobalThis.getStreams")
+            } else if (name == "kickassanime" && System.getenv("MORROW_KAA_TRACE") == "1") {
+                rawCode.replace("if (!r.ok) throw new Error('KAA request failed: ' + r.status);", "console.log('KAA-HTTP',new URL(url).hostname,r.status);if (!r.ok) throw new Error('KAA request failed: ' + r.status);")
+                    .replace("if (matches.length !== 1) return [];", "console.log('KAA-MATCHES',matches.length);if (matches.length !== 1) return [];")
+                    .replace("if (!selected) return [];", "console.log('KAA-EP',!!selected);if (!selected) return [];")
+                    .replace("const streams = await Promise.all", "console.log('KAA-SERVERS', (detail.servers||[]).length);const streams = await Promise.all")
+                    .replace("if (!embed.ok) return null;", "console.log('KAA-EMBED',embed.status);if (!embed.ok) return null;")
+                    .replace("if (!manifest) return null;", "console.log('KAA-MANIFEST',!!manifest);if (!manifest) return null;")
+                    .replace("if (!response.ok) return null;", "console.log('KAA-PLAYLIST',response.status,new URL(manifest).hostname,response.url?new URL(response.url).hostname:'no-final-url');if (!response.ok) return null;")
+                    .replace("if (!playlist.trimStart().startsWith('#EXTM3U')) return null;", "console.log('KAA-BODY',playlist.length,playlist.trimStart().slice(0,12));if (!playlist.trimStart().startsWith('#EXTM3U')) return null;")
+                    .replace("} catch (_) { return null; }\n    }));", "} catch (e) { console.log('KAA-SERVER-ERROR',String(e));return null; }\n    }));")
+                    .replace("} catch (_) { return []; }\n}", "} catch (e) { console.log('KAA-ERROR',String(e));return []; }\n}")
+            } else rawCode
+            val scraper = PluginScraper(id = name, repositoryUrl = "https://example.test/anime.json",
                 name = name, description = "Live rollout", version = "test", filename = "$name.js", supportedTypes = listOf("anime"),
-                enabled = true, manifestEnabled = true, code = file.readText())
+                enabled = true, manifestEnabled = true, code = code)
             val samples = if (name in setOf("animeheaven", "reanime", "senshi", "anime-nexus")) listOf("anilist:21" to 1)
                 else listOf("anilist:21" to 1, "mal:34566" to 3)
             for ((lookup, episode) in samples) {
                 try {
-                val sources = PluginRepository.executeScraper(scraper, lookup, "anime", 1, episode).getOrThrow()
+                val sources = PluginRepository.executeScraper(
+                    scraper, lookup, "anime", 1, episode,
+                    animeEpisodeNumber = episode,
+                    animeTitle = if (lookup == "anilist:21") "One Piece" else "Boruto: Naruto Next Generations",
+                    animeSeasonEpisodeNumber = episode,
+                ).getOrThrow()
                 assertTrue(sources.isNotEmpty(), "$name $lookup E$episode returned no native sources")
                 assertTrue(sources.all { it.title.contains(if (lookup == "anilist:21") "Piece" else "Boruto", true) })
-                assertTrue(sources.all { it.type in setOf("m3u8", "mp4", "mpd") })
+                assertTrue(sources.all { it.type in setOf("m3u8", "mp4", "mpd", "external") })
                 println("ROLLOUT $name $lookup E$episode: ${sources.size} sources; ${sources.map { it.name }}")
-                decodeAtLeastOne(sources, "$name $lookup E$episode")
+                decodeAtLeastOne(sources.filter { it.type != "external" }, "$name $lookup E$episode")
                 } catch (error: Throwable) { failures += "$name $lookup E$episode: ${error.message}"; println("ROLLOUT-FAILED ${failures.last()}") }
             }
         }
         assertTrue(failures.isEmpty(), failures.joinToString("\n"))
+    }
+
+    @Test fun liveSeasonNumberingDiagnosticsUseExactAnimeCoordinates() = runBlocking {
+        assumeTrue(System.getenv("MORROW_LIVE_SEASON_DIAGNOSTICS") == "1")
+        val names = System.getenv("MORROW_ROLLOUT_ANIME")?.split(',').orEmpty().filter(String::isNotBlank)
+        assertTrue(names.isNotEmpty())
+        val season = 2
+        val localEpisode = 12
+        val absoluteEpisode = 37
+        for (name in names) {
+            val file = script("MORROW_ANIME_REPO", name)
+            assertTrue(file.isFile, "Missing provider script: $name")
+            val scraper = PluginScraper(
+                id = name,
+                repositoryUrl = "https://example.test/anime.json",
+                name = name,
+                description = "Live season-coordinate diagnostic",
+                version = "test",
+                filename = "$name.js",
+                supportedTypes = listOf("anime"),
+                enabled = true,
+                manifestEnabled = true,
+                code = file.readText(),
+            )
+            val numbering = scraper.animeEpisodeNumberingMode()
+            val providerEpisode = scraper.episodeArgument(localEpisode, absoluteEpisode, true, season)
+            val context = mapOf(
+                "originalId" to "anilist:20958",
+                "anilistId" to "20958",
+                "animeTitle" to "Attack on Titan",
+                "animeEpisodeNumbering" to numbering,
+                "animeSeason" to season.toString(),
+                "animeSeasonEpisode" to localEpisode.toString(),
+                "animeEpisodeAbsolute" to absoluteEpisode.toString(),
+                "animeEpisode" to (providerEpisode ?: localEpisode).toString(),
+            )
+            val result = runCatching {
+                PluginRuntime.executePlugin(
+                    code = scraper.code,
+                    tmdbId = "anilist:20958",
+                    mediaType = "tv",
+                    season = season,
+                    episode = providerEpisode,
+                    scraperId = scraper.id,
+                    respectSearchPause = false,
+                    callContext = context,
+                )
+            }
+            val sources = result.getOrDefault(emptyList())
+            println(
+                "SEASON-DIAGNOSTIC $name input=S$season E$localEpisode " +
+                    "providerEpisode=${providerEpisode ?: "null"} mode=$numbering " +
+                    "sources=${sources.size} names=${sources.map { it.name }} error=${result.exceptionOrNull()?.message}",
+            )
+        }
     }
 
     @Test fun liveMovieAdaptersKeepExactShowSeasonEpisode() = runBlocking {

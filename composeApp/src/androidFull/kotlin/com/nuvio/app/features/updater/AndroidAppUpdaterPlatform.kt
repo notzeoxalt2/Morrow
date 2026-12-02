@@ -44,6 +44,14 @@ object AndroidAppUpdaterPlatform {
 
     fun getSupportedAbis(): List<String> = Build.SUPPORTED_ABIS?.toList().orEmpty()
 
+    fun isTvBuild(): Boolean = appContext?.let { context ->
+        runCatching {
+            context.packageManager
+                .getApplicationInfo(context.packageName, android.content.pm.PackageManager.GET_META_DATA)
+                .metaData?.getString("morrow.deviceMode") == "tv"
+        }.getOrDefault(false)
+    } ?: false
+
     fun isDebugBuild(): Boolean {
         val context = appContext ?: return false
         return context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0

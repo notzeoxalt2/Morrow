@@ -24,9 +24,15 @@ class NextEpisodeSourcePreferenceTest {
         val high = stream("Gigi [SUB] · 1080p")
         assertEquals(high, preference.matches(listOf(stream("Gigi [SUB] · 360p"), high)).first())
     }
-    @Test fun missingServerDoesNotSelectAnotherServerOrDub() {
+    @Test fun missingServerFallsBackOnlyToSameAudioOnSameProvider() {
         val preference = NextEpisodeSourcePreference("miruro", "Miruro", "HD-1 [SUB]", "shared")
-        assertTrue(preference.matches(listOf(stream("HD-2 [SUB]"), stream("HD-1 [DUB]"))).isEmpty())
+        val sameAudio = stream("HD-2 [SUB]")
+        assertEquals(listOf(sameAudio), preference.matches(listOf(sameAudio, stream("HD-1 [DUB]"))))
+    }
+
+    @Test fun differentAudioOnSameProviderRequiresManualSelection() {
+        val preference = NextEpisodeSourcePreference("miruro", "Miruro", "HD-1 [SUB]", "shared")
+        assertTrue(preference.matches(listOf(stream("HD-2 [DUB]"))).isEmpty())
     }
     @Test fun bingeFallbackIsStillScopedToProvider() {
         val preference = NextEpisodeSourcePreference("miruro", "Miruro", "", "shared")
@@ -37,5 +43,35 @@ class NextEpisodeSourcePreferenceTest {
         val preference = NextEpisodeSourcePreference("salt", "AnimeSalt", "AnimeSalt | MyStream · Multi-Audio (7 tracks) [Multi-Audio]", null)
         val next = stream("AnimeSalt | MyStream · Multi-Audio (5 tracks) [Multi-Audio]", "salt")
         assertEquals(listOf(next), preference.matches(listOf(next)))
+    }
+
+    @Test fun keepsSelectedMovieProviderServerAndAudioForNextEpisode() {
+        val preference = NextEpisodeSourcePreference(
+            "4khdhub",
+            "4KHDHub",
+            "4KHDHub | 2160p | Dual-Audio",
+            null,
+        )
+        val nextEpisode = stream("4KHDHub | 1080p | Dual-Audio", "4khdhub")
+        assertEquals(
+            listOf(nextEpisode),
+            preference.matches(
+                listOf(
+                    stream("4KHDHub | 2160p | Hindi Dub", "4khdhub"),
+                    stream("MovieBox | 1080p | Dual-Audio", "moviebox"),
+                    nextEpisode,
+                ),
+            ),
+        )
+    }
+
+    @Test fun missingCurrentServerLeavesSelectionEmptyForManualPicker() {
+        val preference = NextEpisodeSourcePreference(
+            "4khdhub",
+            "4KHDHub",
+            "4KHDHub | 2160p | Dual-Audio",
+            null,
+        )
+        assertTrue(preference.matches(listOf(stream("MovieBox | 1080p | Dual-Audio", "moviebox"))).isEmpty())
     }
 }

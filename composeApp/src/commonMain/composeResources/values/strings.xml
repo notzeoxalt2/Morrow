@@ -1,4 +1,6 @@
 <resources>
+    <string name="home_episodes_and_details">Episodes &amp; details</string>
+    <string name="streams_choose_server">Choose a server</string>
     <string name="theme_gold">Gold</string>
     <string name="theme_jade">Jade</string>
     <string name="theme_rose_gold">Rose Gold</string>
@@ -426,6 +428,7 @@
     <string name="compose_nav_search">Search</string>
     <string name="compose_player_audio_tracks">Audio Tracks</string>
     <string name="compose_player_audio">Audio</string>
+    <string name="compose_player_audio_subtitles">Audio &amp; Subtitles</string>
     <string name="compose_player_auto_sync">Auto Sync</string>
     <string name="compose_player_bold">Bold</string>
     <string name="compose_player_built_in">Built-in</string>
@@ -1220,7 +1223,7 @@
     <string name="settings_playback_subtitle_use_forced_description">Prefer forced subtitles when audio matches the subtitle language; if unavailable, select nothing.</string>
     <string name="settings_playback_subtitle_vertical_offset">Vertical Offset</string>
     <string name="settings_playback_skip_intro_outro_recap">Skip Intro</string>
-    <string name="settings_playback_skip_intro_outro_recap_description">Use introdb.app to detect intros and recaps.</string>
+    <string name="settings_playback_skip_intro_outro_recap_description">Use IntroDB to detect intros, recaps, and outros when timestamps are available.</string>
     <string name="settings_playback_auto_skip_segments">Automatic Skipping</string>
     <string name="settings_playback_auto_skip_none">Off</string>
     <string name="settings_playback_auto_skip_intro">Intro / Opening</string>
@@ -1590,6 +1593,10 @@
     <string name="home_empty_no_rows_title">No Home content available</string>
     <string name="home_load_failed_title">Couldn’t load Home</string>
     <string name="home_view_details">View Details</string>
+    <string name="home_more_info">More Info</string>
+    <string name="desktop_nav_my_list">My List</string>
+    <string name="desktop_nav_tv_shows">TV Shows</string>
+    <string name="desktop_nav_movies">Movies</string>
     <string name="meta_section_actions_description">Play and save controls.</string>
     <string name="meta_section_actions_title">Actions</string>
     <string name="meta_section_cast_description">Principal cast list.</string>

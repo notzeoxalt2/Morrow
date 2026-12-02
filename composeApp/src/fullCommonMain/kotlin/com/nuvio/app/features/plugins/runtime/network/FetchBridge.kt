@@ -29,7 +29,17 @@ internal class FetchBridge : HostModule {
             val followRedirects = args.getOrNull(4) as? Boolean ?: true
             val timeoutMs = (args.getOrNull(5) as? Number)?.toLong()?.coerceIn(1_000L, 20_000L) ?: 5_000L
             try {
-                withTimeoutOrNull(timeoutMs) { performNativeFetch(url, method, headersJson, body, followRedirects) }
+                withTimeoutOrNull(timeoutMs) {
+                    if (SharedPluginFetchCache.isShareable(url, method)) {
+                        SharedPluginFetchCache.fetch(
+                            key = "$method|$url|$followRedirects|$body|${headersJson.withoutUserAgent()}",
+                            request = { hedgedSharedFetch(url, method, headersJson, body, followRedirects) },
+                            isCacheable = { it.contains("\"status\":200") },
+                        )
+                    } else {
+                        performNativeFetch(url, method, headersJson, body, followRedirects)
+                    }
+                }
                     ?: JsonObject(mapOf("ok" to JsonPrimitive(false), "status" to JsonPrimitive(0),
                         "statusText" to JsonPrimitive("Request timed out"), "url" to JsonPrimitive(url),
                         "body" to JsonPrimitive(""), "headers" to JsonObject(emptyMap()))).toString()
@@ -49,6 +59,31 @@ internal class FetchBridge : HostModule {
                 ).toString()
             }
         }
+    }
+
+    /**
+     * Shared metadata requests (TMDB etc.) are awaited by dozens of providers at once, so one
+     * stalled connection used to stall them all. Give the first attempt ~4 s, then retry on a
+     * fresh connection (TMDB via its official api.tmdb.org alias), then a last longer try.
+     */
+    private suspend fun hedgedSharedFetch(
+        url: String,
+        method: String,
+        headersJson: String,
+        body: String,
+        followRedirects: Boolean,
+    ): String {
+        withTimeoutOrNull(4_000L) { performNativeFetch(url, method, headersJson, body, followRedirects) }
+            ?.let { return it }
+        val alternate = if (url.contains("://api.themoviedb.org/")) {
+            url.replaceFirst("://api.themoviedb.org/", "://api.tmdb.org/")
+        } else {
+            url
+        }
+        log.w { "Shared fetch slow, retrying: ${url.substringBefore('?')}" }
+        withTimeoutOrNull(6_000L) { performNativeFetch(alternate, method, headersJson, body, followRedirects) }
+            ?.let { return it }
+        return performNativeFetch(url, method, headersJson, body, followRedirects)
     }
 
     private suspend fun performNativeFetch(
@@ -89,6 +124,10 @@ internal class FetchBridge : HostModule {
         )
         return result.toString()
     }
+
+    private fun String.withoutUserAgent(): String =
+        parseHeaders(this).filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+            .entries.sortedBy { it.key }.joinToString(",") { "${it.key}=${it.value}" }
 
     private fun parseHeaders(headersJson: String): Map<String, String> {
         return runCatching {

@@ -77,6 +77,8 @@ enum class PlayerControlsAction {
 data class PlayerControlsState(
     val title: String = "",
     val episodeText: String = "",
+    val episodeClassificationLabel: String = "",
+    val episodeClassificationIsFiller: Boolean = false,
     val streamTitle: String = "",
     val providerName: String = "",
     val pauseOverlayWatchingLabel: String = "You're watching",
@@ -87,9 +89,11 @@ data class PlayerControlsState(
     val resizeModeLabel: String = "Fit",
     val playbackSpeedLabel: String = "1x",
     val volumeLevel: Float? = null,
-    val subtitlesLabel: String = "Subs",
+    val subtitlesLabel: String = "Audio & Subtitles",
     val audioLabel: String = "Audio",
     val sourcesLabel: String = "Sources",
+    /** Selected [VideoQuality] id, for the desktop quality chips. */
+    val videoQualityId: String = "max",
     val episodesLabel: String = "Episodes",
     val externalPlayerLabel: String = "External",
     val playLabel: String = "Play",
@@ -305,6 +309,7 @@ data class PlayerControlEpisodeItem(
     val episode: Int = 0,
     val isCurrent: Boolean = false,
     val isWatched: Boolean = false,
+    val isFiller: Boolean = false,
 )
 
 data class PlayerControlAddonSubtitleItem(
@@ -351,7 +356,14 @@ internal fun sanitizePlaybackHeaders(headers: Map<String, String>?): Map<String,
         val key = rawKey.trim()
         val value = rawValue.trim()
         if (key.isEmpty() || value.isEmpty()) return@forEach
-        if (key.equals("Range", ignoreCase = true)) return@forEach
+        if (key.equals("Range", ignoreCase = true) ||
+            key.equals("Host", ignoreCase = true) ||
+            key.equals("Connection", ignoreCase = true) ||
+            key.equals("Content-Length", ignoreCase = true) ||
+            key.equals("Transfer-Encoding", ignoreCase = true) ||
+            key.equals("Accept-Encoding", ignoreCase = true)
+        ) return@forEach
+        sanitized.keys.removeAll { it.equals(key, ignoreCase = true) }
         sanitized[key] = value
     }
     return sanitized

@@ -223,6 +223,8 @@ internal class PlayerScreenRuntime(
     var activeEpisodeClassification by mutableStateOf<AnimeEpisodeClassification?>(null)
     var skipIntervalDismissed by mutableStateOf(false)
     val autoSkippedIntervalKeys = mutableSetOf<String>()
+    /** Last position seen by the auto-skip effect, to detect a user seeking backwards. */
+    var autoSkipLastPositionMs = 0L
     var parentalWarnings by mutableStateOf<List<ParentalWarning>>(emptyList())
     var showParentalGuide by mutableStateOf(false)
     var parentalGuideHasShown by mutableStateOf(false)
@@ -241,6 +243,9 @@ internal class PlayerScreenRuntime(
     var showAudioModal by mutableStateOf(false)
     var showSubtitleModal by mutableStateOf(false)
     var showQuickTracksModal by mutableStateOf(false)
+    var showSpeedPanel by mutableStateOf(false)
+    /** "season:episode" keys of anime filler episodes, for the yellow episode boxes. */
+    var fillerEpisodeKeys by mutableStateOf<Set<String>>(emptySet())
     var showVideoSettingsModal by mutableStateOf(false)
     var showVideoQualityModal by mutableStateOf(false)
     var videoQuality by mutableStateOf(VideoQuality.Max)

@@ -116,6 +116,12 @@ internal object NativePlayerBridge {
 
     fun preloadAsync() {
         if (!preloadStarted.compareAndSet(false, true)) return
+        // Loading the JNI bridge is cheap compared with keeping a hidden Chromium
+        // view alive throughout Home. Create Windows player controls on playback;
+        // prewarming remains opt-in for hosts that prefer it over idle memory.
+        if (DesktopHostOs.current == DesktopHostOs.WINDOWS &&
+            System.getenv("MORROW_PREWARM_PLAYER") != "1"
+        ) return
         Thread {
             val controlsPage = runCatching { controlsPageAssets }
                 .getOrNull()
@@ -341,8 +347,14 @@ internal fun preloadNativePlayerBridgeAsync() {
         DesktopHostOs.current == DesktopHostOs.WINDOWS ||
         DesktopHostOs.current == DesktopHostOs.LINUX
     ) {
-        runCatching {
-            NativePlayerBridge.preloadAsync()
+        // Touching NativePlayerBridge runs its init (loads libmpv + runtime DLLs). Do that
+        // on a background thread so the first window frame is not delayed by it.
+        Thread({
+            runCatching { NativePlayerBridge.preloadAsync() }
+        }, "morrow-player-preload").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY + 1
+            start()
         }
     }
 }

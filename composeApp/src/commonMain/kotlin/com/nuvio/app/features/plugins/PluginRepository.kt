@@ -31,6 +31,9 @@ expect object PluginRepository {
 
     fun getEnabledScrapersForType(type: String): List<PluginScraper>
 
+    /** Anime series can use anime-specific or TV routes; anime films can also use movie routes. */
+    fun getEnabledScrapersForAnime(isSeries: Boolean): List<PluginScraper>
+
     suspend fun testScraper(scraperId: String): Result<List<PluginRuntimeResult>>
 
     suspend fun executeScraper(
@@ -42,5 +45,9 @@ expect object PluginRepository {
         animeEpisodeNumber: Int? = null,
         animeTitle: String? = null,
         animeSeasonEpisodeNumber: Int? = null,
+        animeMalId: Int? = null,
+        animeEpisodeMalId: Int? = null,
+        animeEntryEpisodeNumber: Int? = null,
+        animeTitleAliases: List<String> = emptyList(),
     ): Result<List<PluginRuntimeResult>>
 }

@@ -49,6 +49,66 @@ data class HomeUiState(
     val errorMessage: String? = null,
 )
 
+enum class HomeMediaFilter {
+    All,
+    TvShows,
+    Movies,
+    Anime,
+}
+
+internal fun HomeMediaFilter.matchesContentType(type: String): Boolean = when (this) {
+    HomeMediaFilter.All -> true
+    HomeMediaFilter.TvShows -> type.isTvShowContentType()
+    HomeMediaFilter.Movies -> type.isMovieContentType()
+    HomeMediaFilter.Anime -> type.lowercase().trim() == "anime"
+}
+
+private val ANIME_ID_PREFIXES = listOf("kitsu:", "mal:", "anilist:", "anidb:", "myanimelist:")
+private val ANIME_WORD = Regex("(?i)\\banime\\b")
+private val ANIME_SOURCE_HINTS = listOf("kitsu", "anilist", "myanimelist", "anime")
+
+internal fun isAnimeId(id: String?): Boolean {
+    val value = id?.lowercase()?.trim().orEmpty()
+    return ANIME_ID_PREFIXES.any { value.startsWith(it) }
+}
+
+/** Matches an item by type, and for the Anime tab also by anime-database ids. */
+internal fun HomeMediaFilter.matchesItem(type: String, id: String?): Boolean =
+    matchesContentType(type) || (this == HomeMediaFilter.Anime && isAnimeId(id))
+
+internal fun HomeMediaFilter.matchesSection(section: HomeCatalogSection): Boolean {
+    if (this != HomeMediaFilter.Anime) return matchesContentType(section.target.contentType)
+    if (matchesContentType(section.target.contentType)) return true
+    if (ANIME_WORD.containsMatchIn(section.title) || ANIME_WORD.containsMatchIn(section.subtitle)) return true
+    if (ANIME_WORD.containsMatchIn(section.addonName)) return true
+    val manifest = (section.target as? CatalogTarget.Addon)?.manifestUrl?.lowercase().orEmpty()
+    if (ANIME_SOURCE_HINTS.any { manifest.contains(it) }) return true
+    val items = section.items
+    return items.isNotEmpty() && items.count { isAnimeId(it.id) || it.type.equals("anime", true) } * 2 >= items.size
+}
+
+internal fun String.isTvShowContentType(): Boolean = lowercase().trim() in setOf(
+    "series",
+    "tv",
+    "show",
+    "shows",
+    "tvshow",
+    "tvshows",
+    "anime",
+    "cartoon",
+    "cartoons",
+    "cartoon-series",
+)
+
+internal fun String.isMovieContentType(): Boolean = lowercase().trim() in setOf(
+    "movie",
+    "movies",
+    "film",
+    "films",
+    "cartoon-movie",
+    "cartoon-movies",
+)
+
 internal fun shouldShowInitialHomeLoading(
     hasRenderableHomeRows: Boolean,
     addonManifestsLoading: Boolean,

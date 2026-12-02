@@ -17,6 +17,20 @@ internal object DesktopStorage {
     private val storageName: String get() = if (isProviderPreview) "MorrowPreview" else "Morrow"
     private val json = Json { ignoreUnknownKeys = true }
     private val stores = mutableMapOf<String, Store>()
+    private const val WRITE_DELAY_MS = 200L
+    private val writer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "morrow-storage-writer").apply { isDaemon = true }
+    }
+
+    init {
+        // Never lose a pending write when the app closes.
+        Runtime.getRuntime().addShutdownHook(Thread({ flushAll() }, "morrow-storage-flush"))
+    }
+
+    fun flushAll() {
+        val snapshot = synchronized(stores) { stores.values.toList() }
+        snapshot.forEach { runCatching { it.flush() } }
+    }
 
     val rootDir: Path by lazy {
         resolveAppDataDir().also { Files.createDirectories(it) }
@@ -149,6 +163,7 @@ internal object DesktopStorage {
 
         fun clearInMemory() = synchronized(lock) {
             properties.clear()
+            dirty = false
             loaded = false
         }
 
@@ -164,10 +179,38 @@ internal object DesktopStorage {
             }
         }
 
+        @Volatile private var dirty = false
+        private var flushScheduled = false
+
+        /**
+         * Writes are coalesced and done on a background thread: a resize/drag or a volume
+         * change used to rewrite the whole file on the UI thread for every event.
+         */
         private fun persist() {
-            Files.createDirectories(file.parent)
-            Files.newOutputStream(file).use { output ->
-                properties.store(output, "Morrow desktop preferences")
+            dirty = true
+            if (flushScheduled) return
+            flushScheduled = true
+            writer.schedule({ flush() }, WRITE_DELAY_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+
+        fun flush() {
+            val snapshot = synchronized(lock) {
+                flushScheduled = false
+                if (!dirty) return
+                dirty = false
+                Properties().also { it.putAll(properties) }
+            }
+            runCatching {
+                Files.createDirectories(file.parent)
+                val temp = file.resolveSibling(file.fileName.toString() + ".tmp")
+                Files.newOutputStream(temp).use { output ->
+                    snapshot.store(output, "Morrow desktop preferences")
+                }
+                runCatching {
+                    Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+                }.recoverCatching {
+                    Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                }.getOrThrow()
             }
         }
     }

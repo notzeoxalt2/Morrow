@@ -7,12 +7,16 @@ import com.nuvio.app.core.network.ServerConfigurationStorage
 import com.nuvio.app.core.network.SupabaseProvider
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.AddonStorage
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.russhwolf.settings.SettingsInitializer
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -24,6 +28,7 @@ import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -41,6 +46,7 @@ class PluginSyncTest {
         PluginStorage.initialize(context)
         AddonStorage.initialize(context)
         ServerConfigurationStorage.initialize(context)
+        ProfileRepository.clearInMemory()
         PluginRepository.clearLocalState()
         AddonRepository.clearLocalState()
         server.start()
@@ -61,6 +67,7 @@ class PluginSyncTest {
     fun tearDown(): Unit = runBlocking {
         PluginRepository.clearLocalState()
         AddonRepository.clearLocalState()
+        ProfileRepository.clearInMemory()
         SupabaseProvider.reset()
         ServerConfigurationRepository.useOfficial()
         server.shutdown()
@@ -70,22 +77,28 @@ class PluginSyncTest {
     fun emptyRemoteRemovesCachedPluginsWithoutUploadingAndStaysEmptyAfterReload(): Unit = runBlocking {
         seedPlugins()
         PluginRepository.initialize()
-        assertEquals(1, PluginRepository.uiState.value.repositories.size)
+        assertTrue(PluginRepository.uiState.value.repositories.any { it.manifestUrl == manifestUrl })
         respond("[]")
 
         PluginRepository.pullFromServer(1)
 
-        assertTrue(PluginRepository.uiState.value.repositories.isEmpty())
-        assertTrue(PluginRepository.uiState.value.scrapers.isEmpty())
+        assertEquals(
+            MorrowProviderMigration.defaults.toSet(),
+            PluginRepository.uiState.value.repositories.map { it.manifestUrl }.toSet(),
+        )
+        assertFalse(PluginRepository.uiState.value.scrapers.any { it.repositoryUrl == manifestUrl })
         val stored = Json.decodeFromString<StoredPluginsState>(assertNotNull(PluginStorage.loadState(1)))
-        assertTrue(stored.repositories.isEmpty())
-        assertTrue(stored.scrapers.isEmpty())
+        assertEquals(MorrowProviderMigration.defaults.toSet(), stored.repositories.map { it.manifestUrl }.toSet())
+        assertFalse(stored.scrapers.any { it.repositoryUrl == manifestUrl })
         PluginRepository.clearLocalState()
         PluginRepository.initialize()
         respond("[]")
         PluginRepository.pullFromServer(1)
 
-        assertTrue(PluginRepository.uiState.value.repositories.isEmpty())
+        assertEquals(
+            MorrowProviderMigration.defaults.toSet(),
+            PluginRepository.uiState.value.repositories.map { it.manifestUrl }.toSet(),
+        )
         assertPullsOnly("plugins", count = 2)
     }
 
@@ -97,8 +110,12 @@ class PluginSyncTest {
 
         PluginRepository.pullFromServer(1)
 
-        assertEquals(listOf(retainedUrl), PluginRepository.uiState.value.repositories.map { it.manifestUrl })
-        assertEquals(listOf(retainedUrl), PluginRepository.uiState.value.scrapers.map { it.repositoryUrl })
+        assertEquals(
+            (MorrowProviderMigration.defaults + retainedUrl).toSet(),
+            PluginRepository.uiState.value.repositories.map { it.manifestUrl }.toSet(),
+        )
+        assertTrue(PluginRepository.uiState.value.scrapers.any { it.repositoryUrl == retainedUrl })
+        assertFalse(PluginRepository.uiState.value.scrapers.any { it.repositoryUrl == manifestUrl })
         assertPullsOnly("plugins")
     }
 
@@ -109,9 +126,16 @@ class PluginSyncTest {
 
         PluginRepository.pullFromServer(1)
 
-        assertEquals(listOf(manifestUrl), PluginRepository.uiState.value.repositories.map { it.manifestUrl })
+        assertEquals(
+            (MorrowProviderMigration.defaults + manifestUrl).toSet(),
+            PluginRepository.uiState.value.repositories.map { it.manifestUrl }.toSet(),
+        )
         val stored = Json.decodeFromString<StoredPluginsState>(assertNotNull(PluginStorage.loadState(1)))
-        assertEquals(listOf(manifestUrl), stored.repositories.map { it.manifestUrl })
+        assertEquals(
+            (MorrowProviderMigration.defaults + manifestUrl).toSet(),
+            stored.repositories.map { it.manifestUrl }.toSet(),
+        )
+        assertTrue(PluginRepository.uiState.value.scrapers.any { it.repositoryUrl == manifestUrl })
         assertPullsOnly("plugins")
     }
 
@@ -128,7 +152,10 @@ class PluginSyncTest {
             PluginRepository.uiState.first { state -> state.repositories.none { it.isRefreshing } }
         }
 
-        assertEquals("Refreshed plugin", PluginRepository.uiState.value.repositories.single().name)
+        assertEquals(
+            "Refreshed plugin",
+            PluginRepository.uiState.value.repositories.first { it.manifestUrl == manifestUrl }.name,
+        )
         repeat(2) {
             assertEquals("GET", assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)).method)
         }
@@ -145,8 +172,11 @@ class PluginSyncTest {
         val request = assertNotNull(server.takeRequest(5, TimeUnit.SECONDS))
         assertEquals("POST", request.method)
         assertEquals("/rest/v1/rpc/sync_push_plugins", request.requestUrl?.encodedPath)
-        assertTrue(request.body.readUtf8().contains("\"p_plugins\":[]"))
-        assertTrue(PluginRepository.uiState.value.repositories.isEmpty())
+        val pushedUrls = Json.parseToJsonElement(request.body.readUtf8())
+            .jsonObject["p_plugins"]!!.jsonArray
+            .map { it.jsonObject["url"]!!.jsonPrimitive.content }
+        assertEquals(MorrowProviderMigration.defaults.toSet(), pushedUrls.toSet())
+        assertEquals(MorrowProviderMigration.defaults.toSet(), PluginRepository.uiState.value.repositories.map { it.manifestUrl }.toSet())
     }
 
     @Test
@@ -154,7 +184,8 @@ class PluginSyncTest {
         AddonStorage.saveInstalledAddonUrls(1, listOf(manifestUrl))
         AddonStorage.saveAddonEnabledStates(1, mapOf(manifestUrl to false))
         AddonRepository.initialize()
-        assertEquals(1, AddonRepository.uiState.value.addons.size)
+        assertEquals(2, AddonRepository.uiState.value.addons.size)
+        assertTrue(AddonRepository.uiState.value.addons.any { it.manifestUrl == manifestUrl })
         respond("[]")
 
         AddonRepository.pullFromServer(1)

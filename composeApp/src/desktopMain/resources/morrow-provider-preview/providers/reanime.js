@@ -89,38 +89,88 @@ async function getStreams(id,mediaType='tv',season=1,episode=1){
   try{
     const context=globalThis.MORROW_MEDIA_CONTEXT||{};
     if(!context.anilistId&&Number(season)>1)return [];
-    let aliases=[context.animeTitle].filter(Boolean);
+    let aliases=typeof globalThis.morrowAnimeTitleAliases==='function'
+      ? globalThis.morrowAnimeTitleAliases(context)
+      : [context.animeTitle].concat(Array.isArray(context.animeTitleAliases)?context.animeTitleAliases:[]).filter(Boolean);
     if(!aliases.length){const lookup=String(id).replace(/^tmdb:/,'');if(!/^\d+$/.test(lookup)||!globalThis.TMDB_API_KEY)return [];const meta=await reJson('https://api.themoviedb.org/3/'+(mediaType==='movie'?'movie':'tv')+'/'+lookup+'?api_key='+globalThis.TMDB_API_KEY);aliases=[meta.name,meta.title,meta.original_name,meta.original_title].filter(Boolean);}
     const number=mediaType==='movie'?1:Number(context.animeEpisode||episode||1);
     if(!Number.isInteger(number)||number<1)return [];
-    const hits=new Map();
-    for(const title of [...new Set(aliases)].slice(0,3)){
+    const exactAniListHits=new Map(),fallbackHits=new Map();
+    // Provider catalogs often index a different AniList spelling (romaji,
+    // native title, or an installment subtitle) than the app's display title.
+    // Search a bounded alias set, but still require an exact AniList ID or an
+    // exact normalized title before using any result.
+    for(const title of [...new Set(aliases)].slice(0,8)){
       const search=await reJson(RE_ROOT+'/api/v1/search?q='+encodeURIComponent(title)+'&limit=40&offset=0');
       for(const row of search.results||[]){
-        const exactId=context.anilistId&&Number(row.anilist_id)===Number(context.anilistId);
+        const rowAniListId=Number(row.anilist_id)||0;
+        const exactId=context.anilistId&&rowAniListId===Number(context.anilistId);
         const exactTitle=Object.values(row.title||{}).some(t=>aliases.some(a=>reNorm(t)===reNorm(a)));
-        if((context.anilistId?exactId:exactTitle)&&((mediaType==='movie')===String(row.format).toUpperCase().includes('MOVIE')))hits.set(row.anime_id,row);
+        // ReAnime sometimes has a valid season catalog entry but leaves its
+        // anilist_id as 0. Only use the requested AniList ID as a route fallback
+        // when the provider's title is an exact match; never override a
+        // conflicting non-zero AniList mapping with a loose title match.
+        const missingIdExactTitle=context.anilistId&&rowAniListId===0&&exactTitle;
+        if(!((mediaType==='movie')===String(row.format).toUpperCase().includes('MOVIE')))continue;
+        if(context.anilistId){
+          // Prefer the provider row explicitly mapped to this AniList entry.
+          // ReAnime search also returns same-title specials/recaps with no
+          // AniList ID; mixing those into the candidate set made valid shows
+          // ambiguous and returned no streams.
+          if(exactId)exactAniListHits.set(row.anime_id,row);
+          else if(missingIdExactTitle)fallbackHits.set(row.anime_id,row);
+        }else if(exactTitle)fallbackHits.set(row.anime_id,row);
       }
     }
+    const hits=exactAniListHits.size?exactAniListHits:fallbackHits;
     if(hits.size!==1)return [];
     const show=[...hits.values()][0],watch=RE_ROOT+'/watch/'+encodeURIComponent(show.anime_id)+'?ep='+number;
     const data=await reJson(RE_ROOT+'/api/v1/watch/'+encodeURIComponent(show.anime_id)+'?ep='+number);
-    if(!data.anime||data.anime.anime_id!==show.anime_id||!Number(show.anilist_id))return [];
+    const resolvedAniListId=Number(show.anilist_id)||Number(context.anilistId)||0;
+    if(!data.anime||data.anime.anime_id!==show.anime_id||!resolvedAniListId)return [];
     const catalog=await reJson(RE_ROOT+'/api/v1/anime/'+encodeURIComponent(show.anime_id)+'/episodes?number='+number+'&limit=1');
     const selected=(catalog.data||[]).filter(e=>Number(e.episode_number)===number);
     if(selected.length!==1||selected[0].playable===false)return [];
-    const options=await reJson(RE_ROOT+'/api/flix/'+show.anilist_id+'/'+number);
+    const options=await reJson(RE_ROOT+'/api/flix/'+resolvedAniListId+'/'+number);
     if(!options.success)return [];
     const servers=new Map();
     for(const item of options.servers||[])if(item.dataLink&&item.serverName)servers.set(item.serverName+'|'+item.dataLink,item);
     const streams=await Promise.all([...servers.values()].map(async server=>{
       try{
         const source=await fcExtract(server.dataLink,watch);if(!source)return null;
-        const hostTitle = reNorm(source.videoTitle);
-        const titleAliases = Object.values(show.title || {}).concat(aliases).filter(Boolean).map(reNorm);
+        // FlixCloud prefixes release names with tags such as `[FLE]`, and its
+        // episode labels commonly use S01E25. Normalize that presentation
+        // syntax before the exact title/episode guard, otherwise valid entries
+        // are discarded even though the provider returned a playable server.
+        const hostTitle = reNorm(String(source.videoTitle || '').replace(/^\s*(?:\[[^\]]+\]\s*)+/, ''));
+        const titleAliases = Object.values(show.title || {}).concat(aliases).filter(Boolean).map(reNorm)
+          .filter(Boolean).sort((a,b) => b.length-a.length);
         const matchedAlias = titleAliases.find(alias => hostTitle.startsWith(alias + ' '));
-        if (!matchedAlias) return null;
-        const hostEpisode = hostTitle.slice(matchedAlias.length).match(/(?:^|\s)(?:episode\s*|ep\s*|e\s*)?0*(\d+)(?:\s|$)/);
+        const installmentBases = [...new Set(titleAliases.map(alias => {
+          let base = alias;
+          for (let i=0; i<3; i++) base = base
+            .replace(/\s+(?:season\s+\d+|part\s+\d+|cour\s+\d+)$/,'')
+            .replace(/\s+(?:the\s+)?final\s+season$/,'')
+            .replace(/\s+\d+(?:st|nd|rd|th)\s+season$/,'');
+          return base.trim();
+        }).filter(Boolean))];
+        const hostEpisodeMarker = /(?:^|\s)s\d{1,3}\s*e0*\d+(?:\s|$)/.exec(hostTitle);
+        const hostSeriesTitle = hostEpisodeMarker ? hostTitle.slice(0,hostEpisodeMarker.index).trim() : '';
+        const matchingBaseTitle = hostSeriesTitle && installmentBases.includes(hostSeriesTitle);
+        // FlixCloud sometimes omits the series name entirely and labels the
+        // file only `S01E24-..._encoded.mkv`. The ReAnime API has already
+        // resolved an exact AniList catalog row and requested episode here, so
+        // accept that titleless form only when it carries an explicit season
+        // and episode marker that agrees with the requested episode. If a
+        // filename includes a series prefix, allow only an exact installment
+        // title or the same title after removing a season/part suffix.
+        const titlelessEpisodeLabel = /^s\d{1,3}\s*e\d+\b/.test(hostTitle) ||
+          /^season\s*\d+\s*episode\s*\d+\b/.test(hostTitle);
+        if (!matchedAlias && (mediaType === 'movie' || (!titlelessEpisodeLabel && !matchingBaseTitle))) return null;
+        const episodeTitle = matchedAlias ? hostTitle.slice(matchedAlias.length) : hostTitle;
+        const hostEpisode = episodeTitle.match(/(?:^|\s)s\d{1,3}\s*e0*(\d+)(?:\s|$)/) ||
+          episodeTitle.match(/(?:^|\s)(?:season\s*\d+\s*episode\s*|episode\s*|ep\s*|e\s*)0*(\d+)(?:\s|$)/) ||
+          episodeTitle.match(/^\s*0*(\d+)(?:\s|$)/);
         if (mediaType !== 'movie' && (!hostEpisode || Number(hostEpisode[1]) !== number)) return null;
         const multi=source.audioType==='dual'||/#EXT-X-MEDIA:.*TYPE=AUDIO/.test(source.playlist);
         // One published dual-audio manifest represents both site SUB and DUB options.

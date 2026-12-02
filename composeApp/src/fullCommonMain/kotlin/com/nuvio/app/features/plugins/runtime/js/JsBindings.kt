@@ -11,6 +11,27 @@ internal object JsBindings {
             if (typeof globalThis.window === 'undefined') globalThis.window = globalThis;
             if (typeof globalThis.self === 'undefined') globalThis.self = globalThis;
 
+            // Shared title-search contract for adapters: preferred installment title first,
+            // then AniList spellings/synonyms. Keep it bounded and case/punctuation-insensitive.
+            globalThis.morrowAnimeTitleAliases = function(context) {
+                context = context || globalThis.MORROW_MEDIA_CONTEXT || {};
+                var values = [context.animeTitle], raw = context.animeTitleAliases;
+                if (typeof raw === 'string') {
+                    try { raw = JSON.parse(raw); } catch (_) { raw = []; }
+                }
+                if (Array.isArray(raw)) values = values.concat(raw);
+                var seen = Object.create(null), result = [];
+                values.forEach(function(value) {
+                    if (typeof value !== 'string') return;
+                    var title = value.trim();
+                    var key = title.toLowerCase().replace(/[^a-z0-9]/g, '');
+                    if (!title || !key || seen[key]) return;
+                    seen[key] = true;
+                    result.push(title);
+                });
+                return result.slice(0, 24);
+            };
+
             ${fetchPolyfill()}
             ${timerPolyfill()}
             ${abortControllerPolyfill()}
@@ -30,8 +51,9 @@ internal object JsBindings {
                 try {
                     var getStreams = module.exports.getStreams || globalThis.getStreams;
                     if (!getStreams) {
-                        console.error("getStreams function not found on module.exports or globalThis");
-                        __capture_result(JSON.stringify([]));
+                        var missingFunction = "Provider does not export a getStreams function";
+                        console.error(missingFunction);
+                        __capture_result(JSON.stringify({ __morrow_error: missingFunction }));
                         return;
                     }
                     var args = JSON.parse(__get_call_args());
@@ -41,8 +63,9 @@ internal object JsBindings {
                     var result = await getStreams(args.tmdbId, args.mediaType, season, episode);
                     __capture_result(JSON.stringify(result || []));
                 } catch (e) {
-                    console.error("getStreams error:", e && e.message ? e.message : e, e && e.stack ? e.stack : "");
-                    __capture_result(JSON.stringify([]));
+                    var message = String(e && e.message ? e.message : e).slice(0, 240);
+                    console.error("getStreams error:", message, e && e.stack ? e.stack : "");
+                    __capture_result(JSON.stringify({ __morrow_error: message || "Provider request failed" }));
                 }
             })();
         """.trimIndent()
@@ -216,7 +239,10 @@ internal object JsBindings {
             var fullUrl = urlString;
             if (base && !/^https?:\/\//i.test(urlString)) {
                 var b = typeof base === 'string' ? base : base.href;
-                if (urlString.charAt(0) === '/') {
+                if (urlString.slice(0, 2) === '//') {
+                    var scheme = b.match(/^(https?:)/i);
+                    fullUrl = scheme ? scheme[1] + urlString : urlString;
+                } else if (urlString.charAt(0) === '/') {
                     var m = b.match(/^(https?:\/\/[^\/]+)/);
                     fullUrl = m ? m[1] + urlString : urlString;
                 } else {

@@ -9,6 +9,7 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -28,7 +29,12 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef __MINGW32__
+#include "mingw_callback.h"
+using morrow::Callback;
+#else
 using Microsoft::WRL::Callback;
+#endif
 using Microsoft::WRL::ComPtr;
 
 extern "C" {
@@ -365,7 +371,7 @@ void setBorderlessFullscreen(HWND hwnd, bool fullscreen, int x, int y, int width
 
         SendMessageW(hwnd, WM_SETREDRAW, TRUE, 0);
         reapplyDwmWindowChrome(hwnd);
-        RedrawWindow(hwnd, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+        RedrawWindow(hwnd, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
         return;
     }
 
@@ -493,6 +499,7 @@ struct MpvApi {
     using mpv_set_property_string_fn = int (*)(mpv_handle *, const char *, const char *);
     using mpv_get_property_fn = int (*)(mpv_handle *, const char *, mpv_format, void *);
     using mpv_command_fn = int (*)(mpv_handle *, const char **);
+    using mpv_command_async_fn = int (*)(mpv_handle *, uint64_t, const char **);
     using mpv_error_string_fn = const char *(*)(int);
     using mpv_free_fn = void (*)(void *);
     using mpv_wait_event_fn = mpv_event *(*)(mpv_handle *, double);
@@ -511,6 +518,7 @@ struct MpvApi {
     mpv_set_property_string_fn setPropertyString = nullptr;
     mpv_get_property_fn getProperty = nullptr;
     mpv_command_fn command = nullptr;
+    mpv_command_async_fn commandAsync = nullptr;
     mpv_error_string_fn errorString = nullptr;
     mpv_free_fn freeValue = nullptr;
     mpv_wait_event_fn waitEvent = nullptr;
@@ -570,6 +578,7 @@ struct MpvApi {
         setPropertyString = loadSymbol<mpv_set_property_string_fn>("mpv_set_property_string");
         getProperty = loadSymbol<mpv_get_property_fn>("mpv_get_property");
         command = loadSymbol<mpv_command_fn>("mpv_command");
+        commandAsync = reinterpret_cast<mpv_command_async_fn>(GetProcAddress(library, "mpv_command_async"));
         errorString = loadSymbol<mpv_error_string_fn>("mpv_error_string");
         freeValue = loadSymbol<mpv_free_fn>("mpv_free");
         waitEvent = loadSymbol<mpv_wait_event_fn>("mpv_wait_event");
@@ -1012,6 +1021,7 @@ public:
             style |= WS_CHILD;
             style &= ~WS_POPUP;
             SetWindowLongPtrW(self->containerHwnd, GWL_STYLE, style);
+            self->lastLayoutWidth = -1;
             self->layoutNativeSubviews();
             ShowWindow(self->containerHwnd, SW_SHOW);
             self->focusNativeControls();
@@ -1033,16 +1043,23 @@ public:
         std::lock_guard<std::mutex> lock(mpvMutex);
         if (!mpv) return;
         std::string seconds = std::to_string((double)positionMs / 1000.0);
-        const char *command[] = {"seek", seconds.c_str(), "absolute+keyframes", nullptr};
-        mpvApi().command(mpv, command);
+        const char *command[] = {"seek", seconds.c_str(), "absolute+exact", nullptr};
+        // Async: the caller (UI thread) must not wait for mpv to finish the seek.
+        if (mpvApi().commandAsync) mpvApi().commandAsync(mpv, 0, command);
+        else mpvApi().command(mpv, command);
     }
 
     void seekByMilliseconds(long long offsetMs) {
         std::lock_guard<std::mutex> lock(mpvMutex);
         if (!mpv) return;
         std::string seconds = std::to_string((double)offsetMs / 1000.0);
-        const char *command[] = {"seek", seconds.c_str(), "relative+keyframes", nullptr};
-        mpvApi().command(mpv, command);
+        // Forward: exact (keyframe-only seeks snapped +10 s back to the same spot).
+        // Backward: nearest keyframe before the target; exact back-seeks on long-GOP 4K
+        // files had to decode many seconds before showing anything and looked stuck.
+        const char *command[] = {"seek", seconds.c_str(), offsetMs < 0 ? "relative+keyframes" : "relative+exact", nullptr};
+        // Async: the caller (UI thread) must not wait for mpv to finish the seek.
+        if (mpvApi().commandAsync) mpvApi().commandAsync(mpv, 0, command);
+        else mpvApi().command(mpv, command);
     }
 
     void setSpeed(double speed) {
@@ -1316,6 +1333,12 @@ private:
     std::atomic_bool controlsWebReady = false;
     std::mutex controlsMutex;
     std::string pendingControlsJson;
+    long long cachedTrackListCount = -1;
+    LONG lastLayoutWidth = -1;
+    LONG lastLayoutHeight = -1;
+    std::string cachedTrackSelection;
+    std::string cachedAudioTracksJson = "[]";
+    std::string cachedSubtitleTracksJson = "[]";
     double initialStartSeconds = 0.0;
 
     friend LRESULT CALLBACK messageWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -1586,6 +1609,7 @@ private:
                                         ).Get(),
                                         &controllerSelf->messageToken
                                     );
+                                    controllerSelf->lastLayoutWidth = -1;
                                     controllerSelf->layoutNativeSubviews();
                                     std::wstring url = toWide(controlsUrl);
                                     controllerSelf->webView->Navigate(url.c_str());
@@ -1623,6 +1647,19 @@ private:
             initialStartSeconds = initialPositionMs > 0 ? (double)initialPositionMs / 1000.0 : 0.0;
 
             setMpvOptionStringLocked("config", "no");
+            // Some hosts don't advertise range support, so mpv treated those files as
+            // "seek only inside the buffer" and far drags snapped back. Always try.
+            setMpvOptionStringLocked("force-seekable", "yes");
+            // Small warnings-only log so a failed seek/stream leaves evidence:
+            // %LOCALAPPDATA%\Morrow\logs\mpv.log
+            if (const char *localAppData = std::getenv("LOCALAPPDATA")) {
+                std::string logDir = std::string(localAppData) + "/Morrow/logs";
+                CreateDirectoryA((std::string(localAppData) + "/Morrow").c_str(), nullptr);
+                CreateDirectoryA(logDir.c_str(), nullptr);
+                std::string logFile = logDir + "/mpv.log";
+                setMpvOptionStringLocked("log-file", logFile.c_str());
+                setMpvOptionStringLocked("msg-level", "all=warn,cplayer=info");
+            }
             setMpvOptionStringLocked("osc", "no");
             setMpvOptionStringLocked("input-default-bindings", "yes");
             setMpvOptionStringLocked("input-vo-keyboard", "no");
@@ -1651,19 +1688,26 @@ private:
             } else {
                 setMpvOptionStringLocked("vd-lavc-software-fallback", "yes");
             }
-            setMpvOptionStringLocked("vd-lavc-threads", "4");
+            // 0 = use every core: software 4K/HEVC decode stuttered when capped at 4 threads.
+            setMpvOptionStringLocked("vd-lavc-threads", "0");
             setMpvOptionStringLocked("tone-mapping", "auto");
             setMpvOptionStringLocked("dither-depth", "auto");
-            setMpvOptionStringLocked("deband", "yes");
+            // Debanding every frame is expensive at 4K on weaker GPUs (dropped frames).
+            setMpvOptionStringLocked("deband", "no");
             setMpvOptionStringLocked("scale", "spline36");
             setMpvOptionStringLocked("cscale", "spline36");
+            // Bigger network reads + read-ahead keep high-bitrate 4K remux streams fed.
+            setMpvOptionStringLocked("stream-buffer-size", "4MiB");
+            setMpvOptionStringLocked("demuxer-readahead-secs", "30");
             setMpvOptionStringLocked("demuxer-max-bytes", "512MiB");
             setMpvOptionStringLocked("demuxer-max-back-bytes", "256MiB");
             setMpvOptionStringLocked("demuxer-seekable-cache", "yes");
             setMpvOptionStringLocked("cache-secs", "36000");
-            setMpvOptionStringLocked("hr-seek", "no");
+            // Per-seek flags (exact / keyframes) decide precision; "no" conflicted with +exact.
+            setMpvOptionStringLocked("hr-seek", "default");
             setMpvOptionStringLocked("hls-bitrate", "max");
             setMpvOptionStringLocked("ytdl-format", "bestvideo+bestaudio/best");
+            setMpvOptionStringLocked("demuxer-lavf-o", "allowed_extensions=ALL,extension_picky=0");
 
             int64_t wid = (int64_t)(intptr_t)containerHwnd;
             int widResult = api.setOption(mpv, "wid", MPV_FORMAT_INT64, &wid);
@@ -1720,6 +1764,25 @@ private:
         GetClientRect(hostHwnd, &bounds);
         LONG width = std::max<LONG>(1, bounds.right - bounds.left);
         LONG height = std::max<LONG>(1, bounds.bottom - bounds.top);
+        // The embedded host can lag behind when the window shrinks (e.g. after
+        // un-maximizing), which pushed the right-hand controls off screen.
+        // Never lay out larger than the visible top-level client area.
+        HWND root = GetAncestor(hostHwnd, GA_ROOT);
+        if (root && root != hostHwnd) {
+            RECT rootClient = {};
+            GetClientRect(root, &rootClient);
+            POINT origin = {0, 0};
+            MapWindowPoints(hostHwnd, root, &origin, 1);
+            LONG visibleWidth = rootClient.right - origin.x;
+            LONG visibleHeight = rootClient.bottom - origin.y;
+            if (visibleWidth > 1) width = std::min(width, visibleWidth);
+            if (visibleHeight > 1) height = std::min(height, visibleHeight);
+        }
+        if (width == lastLayoutWidth && height == lastLayoutHeight) {
+            return;
+        }
+        lastLayoutWidth = width;
+        lastLayoutHeight = height;
         if (containerHwnd) {
             SetWindowPos(containerHwnd, HWND_TOP, 0, 0, width, height, SWP_SHOWWINDOW | SWP_NOACTIVATE);
         }
@@ -1764,15 +1827,24 @@ private:
         webView->ExecuteScript(script.c_str(), nullptr);
     }
 
-    void syncControls() {
+    void syncControls(bool refreshTracks = false) {
         if (!webView) return;
         double duration = doubleProperty("duration", 0.0);
         double position = doubleProperty("time-pos", 0.0);
         double volumeLevel = volume();
         bool paused = isPaused();
         bool loading = isLoading();
-        std::string audioTracks = audioTracksJson();
-        std::string subtitleTracks = subtitleTracksJson();
+        const long long trackCount = int64Property("track-list/count", 0);
+        // Also refresh when the active audio/subtitle track changes, otherwise the
+        // menu keeps showing the old selection (e.g. "Hindi") after a switch.
+        const std::string trackSelection =
+            stringProperty("aid", "") + "|" + stringProperty("sid", "");
+        if (refreshTracks || trackCount != cachedTrackListCount || trackSelection != cachedTrackSelection) {
+            cachedAudioTracksJson = audioTracksJson();
+            cachedSubtitleTracksJson = subtitleTracksJson();
+            cachedTrackListCount = trackCount;
+            cachedTrackSelection = trackSelection;
+        }
 
         std::ostringstream script;
         script << "window.playerUpdate({duration:" << duration
@@ -1780,8 +1852,8 @@ private:
                << ",volumeLevel:" << volumeLevel
                << ",paused:" << (paused ? "true" : "false")
                << ",loading:" << (loading ? "true" : "false")
-               << ",audioTracks:" << audioTracks
-               << ",subtitleTracks:" << subtitleTracks
+               << ",audioTracks:" << cachedAudioTracksJson
+               << ",subtitleTracks:" << cachedSubtitleTracksJson
                << "})";
         std::wstring wideScript = toWide(script.str());
         webView->ExecuteScript(wideScript.c_str(), nullptr);
@@ -1795,17 +1867,17 @@ private:
         if (type == "controlsReady") {
             controlsWebReady.store(true);
             flushPendingControlsJsonIfReady();
-            syncControls();
+            syncControls(true);
             return;
         }
         if (type == "selectAudioTrack") {
             selectAudioTrackId((int)std::llround(value));
-            syncControls();
+            syncControls(true);
             return;
         }
         if (type == "selectSubtitleTrack") {
             selectSubtitleTrackId((int)std::llround(value));
-            syncControls();
+            syncControls(true);
             return;
         }
         if (type == "setPlaybackState" || type == "setPlaybackStateQuiet") {
@@ -2232,10 +2304,34 @@ LRESULT CALLBACK containerWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPA
     }
 }
 
+// Live handle registry: a JNI call racing with dispose() must see "no player"
+// instead of dereferencing a freed holder (was an EXCEPTION_ACCESS_VIOLATION
+// in updateControls when closing/switching streams).
+std::mutex gHandleRegistryMutex;
+std::unordered_map<jlong, std::shared_ptr<WindowsMpvWebPlayer>> gHandleRegistry;
+jlong gNextHandleId = 0x4d4f5252; // arbitrary non-zero start
+
+jlong registerPlayerHandle(const std::shared_ptr<WindowsMpvWebPlayer> &player) {
+    std::lock_guard<std::mutex> lock(gHandleRegistryMutex);
+    jlong id = ++gNextHandleId;
+    gHandleRegistry[id] = player;
+    return id;
+}
+
+std::shared_ptr<WindowsMpvWebPlayer> takePlayerHandle(jlong handle) {
+    std::lock_guard<std::mutex> lock(gHandleRegistryMutex);
+    auto it = gHandleRegistry.find(handle);
+    if (it == gHandleRegistry.end()) return nullptr;
+    auto player = it->second;
+    gHandleRegistry.erase(it);
+    return player;
+}
+
 std::shared_ptr<WindowsMpvWebPlayer> playerFromHandle(jlong handle) {
     if (handle == 0) return nullptr;
-    auto *holder = reinterpret_cast<std::shared_ptr<WindowsMpvWebPlayer> *>(handle);
-    return holder ? *holder : nullptr;
+    std::lock_guard<std::mutex> lock(gHandleRegistryMutex);
+    auto it = gHandleRegistry.find(handle);
+    return it == gHandleRegistry.end() ? nullptr : it->second;
 }
 
 } // namespace
@@ -2304,9 +2400,7 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_create(
         return 0;
     }
 
-    auto *holder = new std::shared_ptr<WindowsMpvWebPlayer>(player);
-    jlong handle = (jlong)(intptr_t)holder;
-    return handle;
+    return registerPlayerHandle(player);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -2328,9 +2422,7 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setWindowsDisplayS
 extern "C" JNIEXPORT void JNICALL
 Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_dispose(JNIEnv *, jobject, jlong handle) {
     if (handle == 0) return;
-    auto *holder = reinterpret_cast<std::shared_ptr<WindowsMpvWebPlayer> *>(handle);
-    std::shared_ptr<WindowsMpvWebPlayer> player = *holder;
-    delete holder;
+    std::shared_ptr<WindowsMpvWebPlayer> player = takePlayerHandle(handle);
     if (player) player->shutdown();
 }
 

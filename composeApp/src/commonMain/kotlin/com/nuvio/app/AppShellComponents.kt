@@ -51,6 +51,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -67,10 +68,12 @@ import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.NuvioNavBarScrollState
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.nuvio
+import com.nuvio.app.core.ui.tvFocusOutline
 import com.nuvio.app.features.cloud.CloudLibraryContentType
 import com.nuvio.app.features.cloud.CloudLibraryFile
 import com.nuvio.app.features.cloud.CloudLibraryItem
 import com.nuvio.app.features.home.HomeCatalogSection
+import com.nuvio.app.features.home.HomeMediaFilter
 import com.nuvio.app.features.home.HomeScreen
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.library.LibraryItem
@@ -95,6 +98,7 @@ import com.nuvio.app.features.settings.SettingsScreen
 import com.nuvio.app.features.settings.ThemeSettingsRepository
 import com.nuvio.app.features.watchprogress.ContinueWatchingItem
 import com.nuvio.app.isDesktop
+import com.nuvio.app.isTv
 import com.nuvio.app.navigation.AppRoute
 import com.nuvio.app.navigation.NuvioNavigator
 import dev.chrisbanes.haze.HazeState
@@ -146,6 +150,7 @@ internal fun rememberGuardedPopBackStack(
 internal data class AppTabState(
     val searchListState: LazyListState,
     val homeContentGeneration: Int = 0,
+    val homeMediaFilter: HomeMediaFilter = HomeMediaFilter.All,
     val profileId: Int? = null,
     val searchFocusRequestCount: Int = 0,
     val tabsRouteActiveState: State<Boolean>,
@@ -153,6 +158,7 @@ internal data class AppTabState(
     val libraryDisintegrationRequest: DisintegrationRequest<String>? = null,
     val continueWatchingDisintegrationRequest: DisintegrationRequest<String>? = null,
     val requestedSettingsPageName: String? = null,
+    val homeHeroPlayFocusRequester: FocusRequester? = null,
 )
 
 internal data class AppTabRequests(
@@ -165,6 +171,7 @@ internal data class AppTabRequests(
 internal data class AppTabActions(
     val onCatalogClick: ((HomeCatalogSection) -> Unit)? = null,
     val onPosterClick: ((MetaPreview) -> Unit)? = null,
+    val onHeroPlayClick: ((MetaPreview) -> Unit)? = null,
     val onPosterLongClick: ((MetaPreview) -> Unit)? = null,
     val onLibraryPosterClick: ((LibraryItem) -> Unit)? = null,
     val onLibraryPosterLongClick: ((LibraryItem, LibrarySection) -> Unit)? = null,
@@ -238,10 +245,15 @@ internal fun AppTabHost(
                     HomeScreen(
                         modifier = Modifier.fillMaxSize(),
                         topChromePadding = state.topChromePadding,
-                        animateCollectionGifs = state.tabsRouteActiveState.value && selectedTab == AppScreenTab.Home,
+                        homeMediaFilter = state.homeMediaFilter,
+                        animateCollectionGifs = state.tabsRouteActiveState.value &&
+                            selectedTab == AppScreenTab.Home &&
+                            !isLowEndDevice,
                         scrollToTopRequests = requests.homeScrollToTopRequests,
                         onCatalogClick = actions.onCatalogClick,
                         onPosterClick = actions.onPosterClick,
+                        onHeroPlayClick = actions.onHeroPlayClick,
+                        heroPlayFocusRequester = state.homeHeroPlayFocusRequester,
                         onPosterLongClick = actions.onPosterLongClick,
                         onContinueWatchingClick = actions.onContinueWatchingClick,
                         onContinueWatchingLongPress = actions.onContinueWatchingLongPress,
@@ -329,6 +341,7 @@ internal fun TabletFloatingTopBar(
 
     val isNarrowWindow = windowWidth != null && windowWidth < 800.dp
     val isLargeWindow = windowWidth != null && windowWidth > 1600.dp
+    val isTelevision = isTv
 
     val hasSettingsDrawer = selectedTab == AppScreenTab.Settings && (windowWidth == null || windowWidth >= 960.dp)
     val supportsScrollFrostedHaze = selectedTab == AppScreenTab.Home || hasSettingsDrawer
@@ -389,63 +402,75 @@ internal fun TabletFloatingTopBar(
     )
 
     val pillHeight = when {
+        isTelevision -> 56.dp
         isNarrowWindow -> 34.dp
         isLargeWindow -> 42.dp
         else -> 38.dp
     }
     val navIconSize = when {
+        isTelevision -> 28.dp
         isNarrowWindow -> 16.dp
         isLargeWindow -> 20.dp
         else -> NuvioTokens.Space.s18
     }
     val avatarSize = when {
+        isTelevision -> 40
         isNarrowWindow -> 24
         isLargeWindow -> 30
         else -> 28
     }
     val iconCollapsedPadding = when {
+        isTelevision -> 18.dp
         isNarrowWindow -> 9.dp
         isLargeWindow -> 11.dp
         else -> 10.dp
     }
     val avatarCollapsedPadding = when {
+        isTelevision -> 10.dp
         isNarrowWindow -> 5.dp
         isLargeWindow -> 6.dp
         else -> 5.dp
     }
     val avatarExpandedStartPadding = when {
+        isTelevision -> 12.dp
         isNarrowWindow -> 6.dp
         isLargeWindow -> 10.dp
         else -> 8.dp
     }
     val avatarExpandedEndPadding = when {
+        isTelevision -> 24.dp
         isNarrowWindow -> 14.dp
         isLargeWindow -> 18.dp
         else -> 16.dp
     }
     val expandedHorizontalPadding = when {
+        isTelevision -> 20.dp
         isNarrowWindow -> 10.dp
         isLargeWindow -> 14.dp
         else -> 12.dp
     }
     val collapsedItemSpacing = when {
+        isTelevision -> 12.dp
         isNarrowWindow -> 4.dp
         isLargeWindow -> 8.dp
         else -> 6.dp
     }
     val expandedItemSpacing = when {
+        isTelevision -> 12.dp
         isNarrowWindow -> 4.dp
         isLargeWindow -> 8.dp
         else -> tokens.spacing.controlGap
     }
     val itemSpacing = collapsedItemSpacing * (1f - labelFraction) + expandedItemSpacing * labelFraction
     val baseTopPadding = when {
+        isTelevision -> 18.dp
         isNarrowWindow -> 6.dp
         isLargeWindow -> 14.dp
         else -> NuvioTokens.Space.s10
     }
 
     val labelTextStyle = when {
+        isTelevision -> MaterialTheme.typography.titleMedium
         isNarrowWindow -> MaterialTheme.typography.labelMedium
         isLargeWindow -> MaterialTheme.typography.titleSmall
         else -> MaterialTheme.typography.labelLarge
@@ -634,7 +659,8 @@ private fun TabletTopPillItem(
         tonalElevation = if (selected) tokens.elevation.raised else tokens.elevation.flat,
         modifier = Modifier
             .height(pillHeight)
-            .clip(itemShape),
+            .clip(itemShape)
+            .tvFocusOutline(24.dp, strokeWidth = 3.dp),
     ) {
         Row(
             modifier = Modifier

@@ -117,6 +117,10 @@ private suspend fun resolveSkipSegmentsJson(videoId: String, season: Int?, episo
                     val kitsuId = videoId.removePrefix("kitsu:").substringBefore(':')
                     SkipIntroRepository.getSkipIntervalsForKitsu(kitsuId, ep, requireSkipIntroEnabled = false, imdbId = imdbFromContent, imdbSeason = season, imdbEpisode = episode)
                 }
+                videoId.startsWith("anilist:") -> {
+                    val anilistId = videoId.removePrefix("anilist:").substringBefore(':')
+                    SkipIntroRepository.getSkipIntervalsForAniList(anilistId, ep, requireSkipIntroEnabled = false, imdbId = imdbFromContent, imdbSeason = season, imdbEpisode = episode)
+                }
                 else -> {
                     val imdbId = videoId.substringBefore(':').takeIf { it.startsWith("tt") } ?: return@withTimeoutOrNull null
                     val s = season ?: return@withTimeoutOrNull null

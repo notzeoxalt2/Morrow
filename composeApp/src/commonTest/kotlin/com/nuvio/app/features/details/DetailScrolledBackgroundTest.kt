@@ -14,10 +14,10 @@ class DetailScrolledBackgroundTest {
     }
 
     @Test
-    fun `scroll transition progresses from sharp to fully blurred`() {
+    fun `scroll transition darkens the detail surface before episode rows`() {
         assertEquals(
             expected = 0.5f,
-            actual = detailScrolledBackgroundProgress(scrollOffsetPx = 247.5f, heroHeightPx = 660),
+            actual = detailScrolledBackgroundProgress(scrollOffsetPx = 148.5f, heroHeightPx = 660),
             absoluteTolerance = 0.0001f,
         )
         assertEquals(
@@ -28,19 +28,19 @@ class DetailScrolledBackgroundTest {
     }
 
     @Test
-    fun `overlay darkens progressively and remains semitransparent`() {
+    fun `overlay darkens progressively until the backdrop is fully covered`() {
         assertEquals(
-            expected = 0.43f,
-            actual = detailScrolledBackgroundAlpha(scrollOffsetPx = 247.5f, heroHeightPx = 660),
+            expected = 0.5f,
+            actual = detailScrolledBackgroundAlpha(scrollOffsetPx = 148.5f, heroHeightPx = 660),
             absoluteTolerance = 0.0001f,
         )
         assertEquals(
-            expected = 0.86f,
-            actual = detailScrolledBackgroundAlpha(scrollOffsetPx = 495f, heroHeightPx = 660),
+            expected = 1f,
+            actual = detailScrolledBackgroundAlpha(scrollOffsetPx = 297f, heroHeightPx = 660),
             absoluteTolerance = 0.0001f,
         )
         assertEquals(
-            expected = 0.86f,
+            expected = 1f,
             actual = detailScrolledBackgroundAlpha(scrollOffsetPx = 900f, heroHeightPx = 660),
             absoluteTolerance = 0.0001f,
         )
@@ -51,7 +51,7 @@ class DetailScrolledBackgroundTest {
         assertEquals(
             expected = 0.18f,
             actual = detailScrolledBackgroundAlpha(
-                scrollOffsetPx = 247.5f,
+                scrollOffsetPx = 148.5f,
                 heroHeightPx = 660,
                 maxAlpha = 0.36f,
             ),

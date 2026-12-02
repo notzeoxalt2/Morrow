@@ -37,7 +37,9 @@ import com.nuvio.app.features.watchprogress.WatchProgressRepository
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -50,6 +52,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.time.TimeSource
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -75,6 +78,7 @@ object ProfileRepository {
     private val log = Logger.withTag("ProfileRepository")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val profileSwitchMutex = Mutex()
+    private var profileRepositoriesJob: Job? = null
     private fun localizedString(resource: StringResource): String = runBlocking { getString(resource) }
 
     private val _state = MutableStateFlow(ProfileState())
@@ -104,7 +108,7 @@ object ProfileRepository {
         usesPrimaryPlugins = true,
     )
 
-    fun loadCachedProfiles(): Boolean {
+    fun loadCachedProfiles(applyTheme: Boolean = true): Boolean {
         val stored = decodeStoredPayload()
         if (stored == null || stored.profiles.isEmpty()) {
             val defaultProfile = createDefaultProfile("guest")
@@ -116,12 +120,12 @@ object ProfileRepository {
                 rememberLastProfileEnabled = false,
             )
             activeProfileIndex = 1
-            ThemeSettingsRepository.onProfileChanged()
+            if (applyTheme) ThemeSettingsRepository.onProfileChanged()
             return true
         }
         loadedCacheForUserId = stored.userId
         applyStoredPayload(stored)
-        ThemeSettingsRepository.onProfileChanged()
+        if (applyTheme) ThemeSettingsRepository.onProfileChanged()
         return _state.value.profiles.isNotEmpty()
     }
 
@@ -195,38 +199,68 @@ object ProfileRepository {
     }
 
     suspend fun switchToProfile(profileIndex: Int) {
-        profileSwitchMutex.withLock {
-            withContext(Dispatchers.Default) {
-                selectProfile(profileIndex)
+        val switchStartedAt = TimeSource.Monotonic.markNow()
+        withContext(Dispatchers.Default) {
+            profileSwitchMutex.withLock {
+                val selectedProfile = _state.value.profiles.find { it.profileIndex == profileIndex } ?: return@withLock
+                val alreadyActive = activeProfileIndex == profileIndex && _state.value.activeProfile?.profileIndex == profileIndex
+                activeProfileIndex = profileIndex
+                _state.value = _state.value.copy(
+                    activeProfile = selectedProfile,
+                    hasEverSelectedProfile = true,
+                )
+                persist()
+
+                if (!alreadyActive) {
+                    // Keep compatible catalog pages in memory for the next profile's
+                    // Home refresh. Matching page keys are safe to reuse and render
+                    // immediately while the remote catalogs are revalidated.
+                    HomeRepository.prepareForProfileSwitch()
+                    profileRepositoriesJob?.cancel()
+                    profileRepositoriesJob = scope.launch {
+                        val activationStartedAt = TimeSource.Monotonic.markNow()
+                        try {
+                            activateProfileRepositories(profileIndex)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Throwable) {
+                            log.e(error) { "Failed to activate repositories for profile $profileIndex" }
+                        } finally {
+                            log.i { "Profile $profileIndex repository activation finished in ${activationStartedAt.elapsedNow()}" }
+                        }
+                    }
+                }
             }
         }
+        log.i { "Profile $profileIndex selected in ${switchStartedAt.elapsedNow()}" }
     }
 
-    private suspend fun selectProfile(profileIndex: Int) {
-        activeProfileIndex = profileIndex
-        val selectedProfile = _state.value.profiles.find { it.profileIndex == profileIndex }
-        _state.value = _state.value.copy(
-            activeProfile = selectedProfile,
-            hasEverSelectedProfile = selectedProfile != null || _state.value.hasEverSelectedProfile,
-        )
-        persist()
-        WatchedRepository.onProfileChanged(profileIndex)
+    suspend fun awaitProfileActivation(profileIndex: Int) {
+        val job = profileSwitchMutex.withLock {
+            profileRepositoriesJob?.takeIf { activeProfileIndex == profileIndex }
+        }
+        job?.join()
+    }
+
+    private suspend fun activateProfileRepositories(profileIndex: Int) {
         TrackingSettingsRepository.onProfileChanged()
         ensureTrackingProvidersRegistered()
         TrackingProviderRegistry.onProfileChanged()
-        LibraryRepository.onProfileChanged(profileIndex)
-        LibraryDisplaySettingsRepository.onProfileChanged()
-        WatchProgressRepository.onProfileChanged(profileIndex)
-        AddonRepository.onProfileChanged(profileIndex)
-        if (com.nuvio.app.core.build.AppFeaturePolicy.pluginsEnabled) {
-            PluginRepository.onProfileChanged(profileIndex)
-        }
-        HomeRepository.clear()
 
-        // These profile-scoped settings are independent local loads. Applying them one by one
-        // made desktop profile switching wait on a long chain of small storage reads.
+        // These profile-scoped repositories read independent local stores. Load them together
+        // so the profile gate is not held behind a serial chain of disk reads.
         coroutineScope {
             listOf(
+                async { WatchedRepository.onProfileChanged(profileIndex) },
+                async { LibraryRepository.onProfileChanged(profileIndex) },
+                async { LibraryDisplaySettingsRepository.onProfileChanged() },
+                async { WatchProgressRepository.onProfileChanged(profileIndex) },
+                async { AddonRepository.onProfileChanged(profileIndex) },
+                async {
+                    if (com.nuvio.app.core.build.AppFeaturePolicy.pluginsEnabled) {
+                        PluginRepository.onProfileChanged(profileIndex)
+                    }
+                },
                 async { ThemeSettingsRepository.onProfileChanged() },
                 async { PosterCardStyleRepository.onProfileChanged() },
                 async { CardDepthStyleRepository.onProfileChanged() },

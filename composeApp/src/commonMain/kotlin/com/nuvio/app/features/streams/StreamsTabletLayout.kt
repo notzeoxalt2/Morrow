@@ -272,7 +272,7 @@ internal fun TabletStreamsLayout(
                     )
 
                     ActiveScrapersStatusBlock(
-                        groups = uiState.groups,
+                        groups = uiState.filteredGroups,
                         modifier = Modifier.padding(bottom = 4.dp),
                     )
 
@@ -446,7 +446,7 @@ private fun LegacyTabletStreamsLayout(
                         )
 
                         ActiveScrapersStatusBlock(
-                            groups = uiState.groups,
+                            groups = uiState.filteredGroups,
                             modifier = Modifier.padding(bottom = 4.dp),
                         )
 

@@ -2,8 +2,8 @@ package com.nuvio.app.features.plugins
 
 internal object MorrowProviderMigration {
     val defaults = listOf(
-        "https://raw.githubusercontent.com/notzeoxalt2/morrowx1movies/main/manifest.json",
-        "https://raw.githubusercontent.com/notzeoxalt2/morrowx1anime/main/manifest.json",
+        "https://raw.githubusercontent.com/notzeoxalt2/morrowx1movies/refs/heads/main/manifest.json",
+        "https://raw.githubusercontent.com/notzeoxalt2/morrowx1anime/refs/heads/main/manifest.json",
     )
     private fun key(url: String): String = url.trim().substringBefore('?').substringBefore('#')
         .trimEnd('/').lowercase().replace("/refs/heads/", "/")
@@ -25,9 +25,11 @@ internal object MorrowProviderMigration {
         // Anidap instead of their named sites. Keep genuine providers available.
         val retiredX1Aliases = setOf(
             "animepahe", "anidb", "anikototv", "aniwaves", "anitaku",
-            "kurage", "animedekho", "anime-nexus", "lunarx",
-            // These IDs were exposed by the shared Anidap resolver under
-            // site names. The independent implementations use distinct IDs.
+            "kurage", "anime-nexus", "lunarx",
+            // These labels were exposed by the shared Anidap resolver. Keep
+            // them out until a separate source adapter exists. Anistream and
+            // AnimeX are deliberately not retired: the current X1 manifest
+            // ships their own adapters, so hiding them removed genuine sources.
             "hianime", "enma", "animetvplus", "kaa",
         )
         // X2 is consolidated into X1. Three entries are Anidap copies and its

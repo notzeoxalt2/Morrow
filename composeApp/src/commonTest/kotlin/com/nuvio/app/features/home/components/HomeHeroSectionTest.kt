@@ -29,14 +29,14 @@ class HomeHeroSectionTest {
     }
 
     @Test
-    fun `desktop hero keeps the existing full bleed layout at sixteen by nine`() {
+    fun `desktop hero leaves more of the catalog visible below the hero`() {
         val layout = homeHeroLayout(
             maxWidthDp = 2560f,
             viewportHeightDp = 1440f,
             preferDesktopLayout = true,
         )
 
-        assertEquals(660f, layout.heroHeight.value, 0.001f)
+        assertEquals(760f, layout.heroHeight.value, 0.001f)
         assertEquals(2560f, layout.contentContainerMaxWidth.value, 0.001f)
         assertEquals(32f, layout.contentHorizontalPadding.value, 0.001f)
         assertEquals(40f, layout.contentVerticalPadding.value, 0.001f)
@@ -46,20 +46,66 @@ class HomeHeroSectionTest {
     }
 
     @Test
-    fun `desktop hero becomes full bleed and full height at thirty two by nine`() {
+    fun `desktop hero scales up for an ultrawide display without taking the full height`() {
         val layout = homeHeroLayout(
             maxWidthDp = 3840f,
             viewportHeightDp = 1080f,
             preferDesktopLayout = true,
         )
 
-        assertEquals(1080f, layout.heroHeight.value, 0.001f)
+        assertEquals(907.2f, layout.heroHeight.value, 0.001f)
         assertEquals(3840f, layout.contentContainerMaxWidth.value, 0.001f)
         assertEquals(120f, layout.contentHorizontalPadding.value, 0.001f)
         assertEquals(192f, layout.contentVerticalPadding.value, 0.001f)
         assertEquals(160f, layout.topFadeHeight.value, 0.001f)
         assertEquals(300f, layout.bottomFadeHeight.value, 0.001f)
         assertEquals(0f, layout.backgroundMotionStrength, 0.001f)
+    }
+
+    @Test
+    fun `tv hero keeps content compact below the navigation`() {
+        val layout = homeHeroLayout(
+            maxWidthDp = 960f,
+            viewportHeightDp = 540f,
+            preferDesktopLayout = true,
+            preferTelevisionLayout = true,
+        )
+
+        assertEquals(true, layout.isTelevision)
+        assertEquals(460f, layout.heroHeight.value, 0.001f)
+        assertEquals(0f, layout.contentVerticalPadding.value, 0.001f)
+        assertEquals(220f, layout.topFadeHeight.value, 0.001f)
+        assertEquals(280f, layout.bottomFadeHeight.value, 0.001f)
+    }
+
+    @Test
+    fun `tv hero does not rotate while a hero action has remote focus`() {
+        assertEquals(false, shouldAutoAdvanceHero(isTv = true, tvHeroActionFocused = true))
+        assertEquals(true, shouldAutoAdvanceHero(isTv = true, tvHeroActionFocused = false))
+        assertEquals(true, shouldAutoAdvanceHero(isTv = false, tvHeroActionFocused = true))
+    }
+
+    @Test
+    fun `hero rotation pauses on low end devices and while scrolling the page`() {
+        assertEquals(
+            false,
+            shouldAutoAdvanceHero(isTv = false, tvHeroActionFocused = false, lowEndDevice = true),
+        )
+        assertEquals(
+            false,
+            shouldAutoAdvanceHero(isTv = false, tvHeroActionFocused = false, listIsScrolling = true),
+        )
+        assertEquals(
+            true,
+            shouldAutoAdvanceHero(isTv = false, tvHeroActionFocused = false),
+        )
+    }
+
+    @Test
+    fun `hero backdrop motion pauses only on low end mobile layouts`() {
+        assertEquals(false, shouldAnimateHomeHeroBackdrop(lowEndDevice = true, desktopFrame = false))
+        assertEquals(true, shouldAnimateHomeHeroBackdrop(lowEndDevice = false, desktopFrame = false))
+        assertEquals(true, shouldAnimateHomeHeroBackdrop(lowEndDevice = true, desktopFrame = true))
     }
 
     @Test

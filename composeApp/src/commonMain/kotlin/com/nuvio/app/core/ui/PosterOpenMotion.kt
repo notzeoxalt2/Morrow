@@ -6,8 +6,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp
 
 internal object PosterOpenMotion {
-    const val DurationMillis = 550
-    const val ContentDelayMillis = 400
+    const val DurationMillis = 420
+    const val ContentDelayMillis = 260
     private val expansion = CubicBezierEasing(0.345f, 0.602f, 0.186f, 1f)
     private val backgroundRecede = CubicBezierEasing(0.176f, 0.258f, 0.324f, 1f)
     private val dissolve = CubicBezierEasing(0.146f, 0f, 0.538f, 1f)

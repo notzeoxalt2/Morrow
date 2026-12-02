@@ -32,6 +32,16 @@ actual object LocalStreamProxy {
     @Volatile
     private var isStarted: Boolean = false
 
+    private data class DashSession(
+        val baseUrl: String,
+        val headers: Map<String, String>,
+    )
+
+    private val dashSessions = object : LinkedHashMap<String, DashSession>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DashSession>): Boolean = size > 256
+    }
+    private val nextDashSessionId = java.util.concurrent.atomic.AtomicLong(1L)
+
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -79,8 +89,29 @@ actual object LocalStreamProxy {
         val original = if (isWrapped) {
             runCatching { URLDecoder.decode(targetUrl.substringAfter("url=").substringBefore("&h="), "UTF-8") }.getOrDefault(targetUrl)
         } else targetUrl
-        return wrapUrl(original, inheritedHeaders + headers + ("X-Morrow-Video-Quality" to quality.id))
+        val effectiveHeaders = inheritedHeaders + headers
+
+        // Progressive media has no child playlist or rendition list to rewrite. mpv receives the
+        // same request headers separately via http-header-fields, so let it handle Range requests
+        // and buffering directly instead of copying the entire file through the local JVM proxy.
+        // Keep playlist directives proxied because they require Morrow-specific rewriting.
+        val needsPlaylistRewrite = effectiveHeaders.keys.any {
+            it.equals(PLAYLIST_XOR_HEADER, ignoreCase = true) ||
+                it.equals("X-Morrow-Video-Quality", ignoreCase = true)
+        }
+        if (isProgressiveMediaUrl(original) && !needsPlaylistRewrite) return original
+
+        return wrapUrl(original, effectiveHeaders + ("X-Morrow-Video-Quality" to quality.id))
     }
+
+    private fun isProgressiveMediaUrl(url: String): Boolean {
+        val path = runCatching { URI(url).path.orEmpty() }.getOrDefault("")
+        return PROGRESSIVE_MEDIA_EXTENSIONS.any { path.endsWith(it, ignoreCase = true) }
+    }
+
+    private val PROGRESSIVE_MEDIA_EXTENSIONS = setOf(
+        ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".flv", ".mpg", ".mpeg",
+    )
 
     private fun encodeHeaders(headers: Map<String, String>): String {
         val raw = headers.entries.joinToString(";;") { "${it.key}::${it.value}" }
@@ -174,37 +205,53 @@ actual object LocalStreamProxy {
                     return
                 }
 
-                if (!pathAndQuery.startsWith("/stream?")) {
+                val resolvedRequest: Pair<String, Map<String, String>>? = when {
+                    pathAndQuery.startsWith("/stream?") -> {
+                        val query = pathAndQuery.substringAfter("/stream?")
+                        var targetUrl = ""
+                        var encodedHeaders = ""
+                        query.split("&").forEach { param ->
+                            val kv = param.split("=", limit = 2)
+                            if (kv.size == 2) {
+                                if (kv[0] == "url") {
+                                    targetUrl = runCatching { URLDecoder.decode(kv[1], "UTF-8") }.getOrDefault(kv[1])
+                                } else if (kv[0] == "h") {
+                                    encodedHeaders = kv[1]
+                                }
+                            }
+                        }
+                        if (targetUrl.isBlank()) {
+                            val badReq = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            s.getOutputStream().write(badReq.toByteArray(StandardCharsets.UTF_8))
+                            s.getOutputStream().flush()
+                            return
+                        }
+                        targetUrl to decodeHeaders(encodedHeaders)
+                    }
+                    pathAndQuery.startsWith("/dash/") -> {
+                        val afterDash = pathAndQuery.removePrefix("/dash/")
+                        val sessionId = afterDash.substringBefore('/')
+                        val relativePath = afterDash.substringAfter('/', missingDelimiterValue = "")
+                        val session = synchronized(dashSessions) { dashSessions[sessionId] }
+                        if (session == null) {
+                            null
+                        } else {
+                            val target = if (relativePath.isEmpty()) session.baseUrl else resolveRelativeUrl(session.baseUrl, relativePath)
+                            target to session.headers
+                        }
+                    }
+                    else -> null
+                }
+
+                if (resolvedRequest == null) {
                     val notFound = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     s.getOutputStream().write(notFound.toByteArray(StandardCharsets.UTF_8))
                     s.getOutputStream().flush()
                     return
                 }
 
-                val query = pathAndQuery.substringAfter("/stream?")
-                var targetUrl = ""
-                var encodedHeaders = ""
-                query.split("&").forEach { param ->
-                    val kv = param.split("=", limit = 2)
-                    if (kv.size == 2) {
-                        if (kv[0] == "url") {
-                            targetUrl = runCatching { URLDecoder.decode(kv[1], "UTF-8") }.getOrDefault(kv[1])
-                        } else if (kv[0] == "h") {
-                            encodedHeaders = kv[1]
-                        }
-                    }
-                }
-
-                if (targetUrl.isBlank()) {
-                    val badReq = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    s.getOutputStream().write(badReq.toByteArray(StandardCharsets.UTF_8))
-                    s.getOutputStream().flush()
-                    return
-                }
-
-                val customHeaders = decodeHeaders(encodedHeaders)
                 try {
-                    proxyRequest(s, method, targetUrl, customHeaders, rangeHeader)
+                    proxyRequest(s, method, resolvedRequest.first, resolvedRequest.second, rangeHeader)
                 } catch (e: java.io.IOException) {
                     log.w { "Stream proxy upstream request failed: ${e.javaClass.simpleName}" }
                     s.getOutputStream().write(
@@ -225,6 +272,8 @@ actual object LocalStreamProxy {
         rangeHeader: String?,
     ) {
         val reqBuilder = Request.Builder().url(targetUrl)
+            // Avoid OkHttp adding gzip transparently; player manifests must stay byte-for-byte readable.
+            .header("Accept-Encoding", "identity")
         if (method.equals("HEAD", ignoreCase = true)) {
             reqBuilder.head()
         } else {
@@ -232,12 +281,24 @@ actual object LocalStreamProxy {
         }
 
         headers.forEach { (name, value) ->
-            if (!name.equals(PLAYLIST_XOR_HEADER, ignoreCase = true) && !name.equals("X-Morrow-Video-Quality", ignoreCase = true)) reqBuilder.header(name, value)
+            if (!name.equals(PLAYLIST_XOR_HEADER, ignoreCase = true) &&
+                !name.equals("X-Morrow-Video-Quality", ignoreCase = true) &&
+                !name.equals("Host", ignoreCase = true) &&
+                !name.equals("Connection", ignoreCase = true) &&
+                !name.equals("Content-Length", ignoreCase = true) &&
+                !name.equals("Transfer-Encoding", ignoreCase = true) &&
+                !name.equals("Accept-Encoding", ignoreCase = true) &&
+                !name.equals("Range", ignoreCase = true)
+            ) {
+                reqBuilder.header(name, value)
+            }
         }
         val targetPath = runCatching { URI(targetUrl).path.orEmpty() }.getOrDefault("")
-        val isManifestRoute = targetPath.endsWith(".m3u8", ignoreCase = true) ||
+        val isHlsRoute = targetPath.endsWith(".m3u8", ignoreCase = true) ||
             targetPath.startsWith("/m3u8/", ignoreCase = true) ||
             runCatching { URI(targetUrl).rawQuery.orEmpty().split("&").any { it.equals("t.m3u8", ignoreCase = true) } }.getOrDefault(false)
+        val isDashRoute = targetPath.endsWith(".mpd", ignoreCase = true)
+        val isManifestRoute = isHlsRoute || isDashRoute
         // Playlist resolvers reject byte ranges; media segments still need Range for seeking.
         if (!rangeHeader.isNullOrBlank() && !isManifestRoute) {
             reqBuilder.header("Range", rangeHeader)
@@ -247,21 +308,30 @@ actual object LocalStreamProxy {
         val code = upstreamResp.code
         val message = upstreamResp.message.ifBlank { "OK" }
         val contentType = upstreamResp.header("Content-Type", "").orEmpty()
+        val canInspectBody = code in 200..299 && !method.equals("HEAD", ignoreCase = true)
+        val peekBytes = if (canInspectBody) upstreamResp.peekBody(256).bytes() else ByteArray(0)
+        val peekText = peekBytes.toString(StandardCharsets.UTF_8).removePrefix("\uFEFF").trimStart()
 
         val isM3u8 = contentType.contains("mpegurl", ignoreCase = true) ||
-            isManifestRoute ||
-            (code in 200..299 && !method.equals("HEAD", ignoreCase = true) &&
-                upstreamResp.peekBody(64).string().removePrefix("\uFEFF").trimStart().startsWith("#EXTM3U"))
+            isHlsRoute ||
+            (canInspectBody && (peekText.startsWith("#EXTM3U") || isXorEncodedPlaylistPrefix(peekText, contentType, headers)))
+
+        val isMpd = !isM3u8 && (
+            contentType.contains("dash+xml", ignoreCase = true) ||
+                isDashRoute ||
+                (canInspectBody && peekText.contains("<MPD", ignoreCase = true))
+            )
 
         // Some relays label PNG-wrapped TS as video/mp2t or octet-stream.
         // Inspect the signature; the decoder also requires aligned TS packets after IEND.
-        val segmentOffset = if (!isM3u8 && code in 200..299 && !method.equals("HEAD", ignoreCase = true) &&
-            upstreamResp.peekBody(8).bytes().contentEquals(byteArrayOf(0x89.toByte(),0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a))) {
+        val segmentOffset = if (!isM3u8 && !isMpd && canInspectBody &&
+            peekBytes.size >= 8 &&
+            peekBytes.copyOfRange(0, 8).contentEquals(byteArrayOf(0x89.toByte(),0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a))) {
             pngWrappedTransportStreamOffset(upstreamResp.peekBody(64L * 1024).bytes())
         } else null
         val out = socket.getOutputStream()
 
-        if (isM3u8 && code in 200..299 && !method.equals("HEAD", ignoreCase = true)) {
+        if (isM3u8 && canInspectBody) {
             val bodyText = decodePlaylist(upstreamResp.body?.string().orEmpty(), headers)
             val quality = headers.entries.firstOrNull { it.key.equals("X-Morrow-Video-Quality", ignoreCase = true) }?.value
             val selected = quality?.let { selectHlsQuality(bodyText, VideoQuality.fromId(it)) } ?: bodyText
@@ -270,6 +340,19 @@ actual object LocalStreamProxy {
 
             val head = "HTTP/1.1 200 OK\r\n" +
                 "Content-Type: application/vnd.apple.mpegurl\r\n" +
+                "Content-Length: ${bodyBytes.size}\r\n" +
+                "Access-Control-Allow-Origin: *\r\n" +
+                "Access-Control-Allow-Headers: *\r\n" +
+                "Connection: close\r\n\r\n"
+            out.write(head.toByteArray(StandardCharsets.UTF_8))
+            out.write(bodyBytes)
+            out.flush()
+        } else if (isMpd && canInspectBody) {
+            val rewritten = rewriteMpd(upstreamResp.body?.string().orEmpty(), upstreamResp.request.url.toString(), headers)
+            val bodyBytes = rewritten.toByteArray(StandardCharsets.UTF_8)
+
+            val head = "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: application/dash+xml\r\n" +
                 "Content-Length: ${bodyBytes.size}\r\n" +
                 "Access-Control-Allow-Origin: *\r\n" +
                 "Access-Control-Allow-Headers: *\r\n" +
@@ -376,13 +459,124 @@ actual object LocalStreamProxy {
         return sb.toString()
     }
 
-    private fun resolveRelativeUrl(baseUrl: String, rel: String): String {
-        if (rel.startsWith("http://") || rel.startsWith("https://")) return rel
-        return try {
-            URI(baseUrl).resolve(rel).toString()
-        } catch (_: Throwable) {
-            val baseDir = baseUrl.substringBeforeLast("/") + "/"
-            baseDir + rel.removePrefix("/")
+    private fun isXorEncodedPlaylistPrefix(
+        peekText: String,
+        contentType: String,
+        headers: Map<String, String>,
+    ): Boolean {
+        val marker = headers.entries.firstOrNull { it.key.equals(PLAYLIST_XOR_HEADER, ignoreCase = true) }?.value
+            ?: return false
+        if (contentType.startsWith("video/", ignoreCase = true) || contentType.startsWith("audio/", ignoreCase = true)) {
+            return false
         }
+        val key = try { java.util.Base64.getDecoder().decode(marker) } catch (_: IllegalArgumentException) { return false }
+        if (key.size != 32) return false
+        val b64Sample = peekText.filterNot { it.isWhitespace() }.take(12)
+        if (b64Sample.length < 12) return false
+        val sampleBytes = try { java.util.Base64.getDecoder().decode(b64Sample) } catch (_: IllegalArgumentException) { return false }
+        if (sampleBytes.size < 7) return false
+        for (i in 0 until 7) {
+            sampleBytes[i] = (sampleBytes[i].toInt() xor key[i].toInt()).toByte()
+        }
+        return sampleBytes.copyOfRange(0, 7).toString(StandardCharsets.US_ASCII) == "#EXTM3U"
+    }
+
+    private fun registerDashSession(baseUrl: String, headers: Map<String, String>): String {
+        val id = nextDashSessionId.getAndIncrement().toString()
+        synchronized(dashSessions) {
+            dashSessions[id] = DashSession(baseUrl = baseUrl, headers = headers)
+        }
+        return id
+    }
+
+    private fun rewriteMpd(
+        content: String,
+        baseUrl: String,
+        headers: Map<String, String>,
+    ): String {
+        val port = start()
+        if (port <= 0) return content
+        val hasSegments = content.contains("<SegmentTemplate", ignoreCase = true) ||
+            content.contains("<SegmentList", ignoreCase = true) ||
+            content.contains("<SegmentURL", ignoreCase = true)
+        var rewritten = Regex("""(<BaseURL(?:\s+[^>]*)?>)([^<]+)(</BaseURL>)""", RegexOption.IGNORE_CASE)
+            .replace(content) { mr ->
+                val raw = mr.groupValues[2].trim().replace("&amp;", "&")
+                val resolved = resolveRelativeUrl(baseUrl, raw)
+                val looksLikeSingleFile = !resolved.endsWith('/') && (
+                    !hasSegments ||
+                        Regex("""\.(?:mp4|m4v|m4a|m4s|webm|mkv)(?:$|\?)""", RegexOption.IGNORE_CASE).containsMatchIn(resolved)
+                    )
+                val proxied = if (looksLikeSingleFile) {
+                    escapeXmlAttr(wrapUrl(resolved, headers))
+                } else {
+                    val sessionId = registerDashSession(resolved, headers)
+                    "http://127.0.0.1:$port/dash/$sessionId/"
+                }
+                "${mr.groupValues[1]}$proxied${mr.groupValues[3]}"
+            }
+        if (!rewritten.contains("<BaseURL", ignoreCase = true)) {
+            val sessionId = registerDashSession(baseUrl, headers)
+            val mpdTag = Regex("""<MPD\b[^>]*>""", RegexOption.IGNORE_CASE).find(rewritten)
+            if (mpdTag != null) {
+                val replacement = if (mpdTag.value.endsWith("/>")) mpdTag.value
+                else "${mpdTag.value}\n  <BaseURL>http://127.0.0.1:$port/dash/$sessionId/</BaseURL>"
+                rewritten = rewritten.replaceRange(mpdTag.range, replacement)
+            }
+        }
+        rewritten = Regex("""\b(media|initialization|sourceURL)=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+            .replace(rewritten) { mr ->
+                val attr = mr.groupValues[1]
+                val rawVal = mr.groupValues[2].trim().replace("&amp;", "&")
+                val absVal = when {
+                    rawVal.startsWith("http://", ignoreCase = true) || rawVal.startsWith("https://", ignoreCase = true) -> rawVal
+                    rawVal.startsWith("//") -> "https:$rawVal"
+                    else -> return@replace mr.value
+                }
+                val proxied = if ('$' in absVal) {
+                    val beforeDollar = absVal.substringBefore('$')
+                    val prefix = if ('/' in beforeDollar) beforeDollar.substringBeforeLast('/') + "/" else baseUrl
+                    val suffix = absVal.removePrefix(prefix)
+                    val sessionId = registerDashSession(prefix, headers)
+                    "http://127.0.0.1:$port/dash/$sessionId/$suffix"
+                } else {
+                    escapeXmlAttr(wrapUrl(absVal, headers))
+                }
+                """$attr="$proxied""""
+            }
+        return rewritten
+    }
+
+    private fun escapeXmlAttr(value: String): String = value.replace("&", "&amp;")
+
+    private fun resolveRelativeUrl(baseUrl: String, rel: String): String {
+        val trimmed = rel.trim()
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return trimmed
+        }
+        return try {
+            inheritParentQuery(baseUrl, trimmed, URI(baseUrl).resolve(trimmed).toString())
+        } catch (_: Throwable) {
+            if (trimmed.startsWith("//")) return "https:$trimmed"
+            val baseDir = baseUrl.substringBeforeLast("/") + "/"
+            baseDir + trimmed.removePrefix("/")
+        }
+    }
+
+    /**
+     * Relative playlist/segment links without their own query inherit the parent
+     * playlist's query (signed-token hosts such as the S5V player 403 otherwise).
+     */
+    private fun inheritParentQuery(baseUrl: String, rel: String, resolved: String): String {
+        if (rel.contains('?') || rel.startsWith("http://", true) || rel.startsWith("https://", true)) return resolved
+        // "t.m3u8" only marks the parent as a playlist; inheriting it would make every
+        // media segment look like a playlist (no Range, body rewritten as text).
+        val parentQuery = runCatching { URI(baseUrl).rawQuery }.getOrNull()
+            ?.split("&")
+            ?.filterNot { it.equals("t.m3u8", ignoreCase = true) }
+            ?.joinToString("&")
+            ?.takeIf { it.isNotBlank() } ?: return resolved
+        if (resolved.contains('?')) return resolved
+        return "$resolved?$parentQuery"
     }
 }

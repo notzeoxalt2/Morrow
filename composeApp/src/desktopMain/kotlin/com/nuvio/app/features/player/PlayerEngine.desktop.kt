@@ -34,7 +34,9 @@ import com.nuvio.app.features.player.desktop.DesktopPlayerPictureInPicture
 import com.nuvio.app.features.player.desktop.NativePlayerController
 import com.nuvio.app.features.player.desktop.NativePlayerHost
 import com.nuvio.app.features.player.desktop.desktopFullscreenChanges
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.drop
 
 @Composable
@@ -250,7 +252,10 @@ private fun NativePlayerSurface(
 
     LaunchedEffect(controller, sourceUrl, sourceAvailable) {
         while (true) {
-            onSnapshot(controller.snapshot(sourceUrl))
+            // mpv property reads can wait on mpv's core lock; keep them off the UI thread
+            // so a busy decoder never makes the window "Not Responding".
+            val snapshot = withContext(desktopPlayerSnapshotDispatcher) { controller.snapshot(sourceUrl) }
+            onSnapshot(snapshot)
             delay(500L)
         }
     }
@@ -363,3 +368,6 @@ private class DesktopStubPlayerController : PlayerEngineController {
     override fun clearExternalSubtitle() = Unit
     override fun clearExternalSubtitleAndSelect(trackIndex: Int) = Unit
 }
+
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+private val desktopPlayerSnapshotDispatcher = Dispatchers.IO.limitedParallelism(1)

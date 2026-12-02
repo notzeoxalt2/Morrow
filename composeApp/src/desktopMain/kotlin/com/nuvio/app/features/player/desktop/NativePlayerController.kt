@@ -26,6 +26,7 @@ import com.nuvio.app.features.player.SubtitleOutlineColorSwatches
 import com.nuvio.app.features.player.SubtitleStyleState
 import com.nuvio.app.features.player.SubtitleTrack
 import com.nuvio.app.features.player.inferForcedSubtitleTrack
+import com.nuvio.app.features.player.preferredAudioTrackIndex
 import com.nuvio.app.features.player.toStorageHexString
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -989,18 +990,7 @@ internal class NativePlayerController(
         }
 
     override fun applyAudioLanguagePreferences(languages: List<String>) {
-        val preferredLanguages = languages
-            .map(String::trim)
-            .filter(String::isNotEmpty)
-            .map(String::lowercase)
-        if (preferredLanguages.isEmpty()) return
-        val trackIndex = getAudioTracks().indexOfFirst { track ->
-            val language = track.language?.lowercase() ?: return@indexOfFirst false
-            preferredLanguages.any { preferred ->
-                language == preferred || language.startsWith("$preferred-")
-            }
-        }
-        if (trackIndex >= 0) selectAudioTrack(trackIndex)
+        preferredAudioTrackIndex(getAudioTracks(), languages)?.let(::selectAudioTrack)
     }
 
     override fun selectAudioTrack(index: Int) {
@@ -1242,6 +1232,10 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean): String =
         append(',')
         appendJsonField("episodeText", episodeText)
         append(',')
+        appendJsonField("episodeClassificationLabel", episodeClassificationLabel)
+        append(',')
+        appendJsonField("episodeClassificationIsFiller", episodeClassificationIsFiller)
+        append(',')
         appendJsonField("streamTitle", streamTitle)
         append(',')
         appendJsonField("providerName", providerName)
@@ -1269,6 +1263,8 @@ private fun PlayerControlsState.toControlsJson(isFullscreen: Boolean): String =
         appendJsonField("audioLabel", audioLabel)
         append(',')
         appendJsonField("sourcesLabel", sourcesLabel)
+        append(',')
+        appendJsonField("videoQualityId", videoQualityId)
         append(',')
         appendJsonField("episodesLabel", episodesLabel)
         append(',')
@@ -1743,6 +1739,8 @@ private fun StringBuilder.appendEpisodeItemJson(item: PlayerControlEpisodeItem) 
     appendJsonField("isCurrent", item.isCurrent)
     append(',')
     appendJsonField("isWatched", item.isWatched)
+    append(',')
+    appendJsonField("isFiller", item.isFiller)
     append('}')
 }
 

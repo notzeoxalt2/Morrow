@@ -37,7 +37,8 @@ actual object ThemeSettingsStorage {
 
     fun initialize(context: Context) {
         preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
-        applySelectedAppLanguage(loadSelectedAppLanguage() ?: AppLanguage.DEVICE.code)
+        // AppCompatDelegate.setApplicationLocales is applied by ThemeSettingsRepository
+        // after its first load on the main thread. This storage bootstrap runs on IO.
     }
 
     actual fun loadSelectedTheme(): String? =

@@ -4,16 +4,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.ui.unit.sp
+import com.nuvio.app.core.ui.tvFocusOutline
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +31,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +50,7 @@ import nuvio.composeapp.generated.resources.compose_player_no_audio_tracks_avail
 import nuvio.composeapp.generated.resources.compose_player_none
 import nuvio.composeapp.generated.resources.compose_player_style
 import nuvio.composeapp.generated.resources.compose_player_subtitles
+import nuvio.composeapp.generated.resources.action_done
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -58,117 +70,182 @@ internal fun QuickTracksModal(
     onOpenSubtitleSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // Netflix-style "Audio & Subtitles": full-screen dim, two plain columns, white
+    // check on the active choice, X to close. Choices apply immediately.
     PlayerOverlayScaffold(
         visible = visible,
         onDismiss = onDismiss,
-        contentPadding = PaddingValues(28.dp),
+        overlayTint = Color.Black.copy(alpha = 0.82f),
     ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .width(680.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF181818))
-                .padding(horizontal = 28.dp, vertical = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        val consumeClicks = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .clickable(interactionSource = consumeClicks, indication = null, onClick = {}),
         ) {
+            val compact = maxWidth < 560.dp
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(32.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = if (compact) 20.dp else 56.dp,
+                        end = if (compact) 20.dp else 56.dp,
+                        top = 28.dp,
+                        bottom = 12.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 20.dp else 56.dp),
             ) {
-                Text(
-                    text = stringResource(Res.string.compose_player_audio),
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = stringResource(Res.string.compose_player_subtitles),
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
-                horizontalArrangement = Arrangement.spacedBy(32.dp),
-            ) {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    items(audioTracks, key = { "${it.index}:${it.id}" }) { track ->
-                        QuickTrackChoice(
-                            label = audioTrackDisplayName(track),
-                            selected = track.index == selectedAudioIndex,
-                            onClick = { onAudioSelected(track.index) },
-                        )
-                    }
-                    if (audioTracks.isEmpty()) {
-                        item {
-                            Text(
-                                text = stringResource(Res.string.compose_player_no_audio_tracks_available),
-                                color = Color.White.copy(alpha = 0.66f),
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(vertical = 12.dp),
-                            )
-                        }
-                    }
+                Column(Modifier.weight(1f)) {
+                    NetflixTrackHeader(stringResource(Res.string.compose_player_audio))
+                    AudioTrackList(audioTracks, selectedAudioIndex, onAudioSelected)
                 }
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    item {
-                        QuickTrackChoice(
-                            label = stringResource(Res.string.compose_player_none),
-                            selected = selectedSubtitleIndex < 0 && selectedAddonSubtitleId == null,
-                            onClick = { onSubtitleSelected(-1) },
-                        )
-                    }
-                    items(subtitleTracks, key = { "builtin:${it.index}:${it.id}" }) { track ->
-                        QuickTrackChoice(
-                            label = localizedTrackDisplayName(track.label, track.language, track.index),
-                            selected = selectedAddonSubtitleId == null && track.index == selectedSubtitleIndex,
-                            onClick = { onSubtitleSelected(track.index) },
-                        )
-                    }
-                    items(addonSubtitles.withQuickTrackKeys(), key = { it.first }) { (_, subtitle) ->
-                        QuickTrackChoice(
-                            label = subtitle.display.ifBlank { languageLabelForCode(subtitle.language) },
-                            selected = subtitle.matchesSelection(selectedAddonSubtitleId),
-                            onClick = { onAddonSubtitleSelected(subtitle) },
-                        )
-                    }
-                    if (isLoadingAddonSubtitles) {
-                        item {
-                            Text(
-                                text = stringResource(Res.string.compose_player_fetch_subtitles) + "…",
-                                color = Color.White.copy(alpha = 0.66f),
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(vertical = 12.dp),
-                            )
-                        }
-                    } else if (addonSubtitles.isEmpty()) {
-                        item {
-                            TextButton(onClick = onFetchAddonSubtitles) {
-                                Text(stringResource(Res.string.compose_player_fetch_subtitles))
-                            }
-                        }
-                    }
+                Column(Modifier.weight(1f)) {
+                    NetflixTrackHeader(stringResource(Res.string.compose_player_subtitles))
+                    SubtitleTrackList(
+                        subtitleTracks = subtitleTracks,
+                        selectedSubtitleIndex = selectedSubtitleIndex,
+                        addonSubtitles = addonSubtitles,
+                        selectedAddonSubtitleId = selectedAddonSubtitleId,
+                        isLoadingAddonSubtitles = isLoadingAddonSubtitles,
+                        onSubtitleSelected = onSubtitleSelected,
+                        onAddonSubtitleSelected = onAddonSubtitleSelected,
+                        onFetchAddonSubtitles = onFetchAddonSubtitles,
+                        onOpenSubtitleSettings = onOpenSubtitleSettings,
+                    )
                 }
             }
-            Spacer(Modifier.height(2.dp))
-            TextButton(
-                onClick = onOpenSubtitleSettings,
-                modifier = Modifier.align(Alignment.End),
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 14.dp, end = 14.dp)
+                    .size(44.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .tvFocusOutline(22.dp, strokeWidth = 2.dp)
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center,
             ) {
-                Text(stringResource(Res.string.compose_player_style))
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(Res.string.action_done),
+                    tint = Color.White,
+                    modifier = Modifier.size(30.dp),
+                )
             }
         }
     }
+}
+
+@Composable
+private fun NetflixTrackHeader(text: String) {
+    Text(
+        text = text,
+        color = Color.White,
+        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 20.sp),
+        modifier = Modifier.padding(start = 34.dp, bottom = 10.dp),
+    )
+}
+
+@Composable
+private fun AudioTrackList(
+    audioTracks: List<AudioTrack>,
+    selectedAudioIndex: Int,
+    onAudioSelected: (Int) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        items(audioTracks, key = { "${it.index}:${it.id}" }) { track ->
+            QuickTrackChoice(
+                label = audioTrackDisplayName(track),
+                selected = track.index == selectedAudioIndex,
+                onClick = { onAudioSelected(track.index) },
+            )
+        }
+        if (audioTracks.isEmpty()) {
+            item {
+                Text(
+                    text = stringResource(Res.string.compose_player_no_audio_tracks_available),
+                    color = Color.White.copy(alpha = 0.66f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubtitleTrackList(
+    subtitleTracks: List<SubtitleTrack>,
+    selectedSubtitleIndex: Int,
+    addonSubtitles: List<AddonSubtitle>,
+    selectedAddonSubtitleId: String?,
+    isLoadingAddonSubtitles: Boolean,
+    onSubtitleSelected: (Int) -> Unit,
+    onAddonSubtitleSelected: (AddonSubtitle) -> Unit,
+    onFetchAddonSubtitles: () -> Unit,
+    onOpenSubtitleSettings: () -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        item {
+            QuickTrackChoice(
+                label = stringResource(Res.string.compose_player_none),
+                selected = selectedSubtitleIndex < 0 && selectedAddonSubtitleId == null,
+                onClick = { onSubtitleSelected(-1) },
+            )
+        }
+        items(subtitleTracks, key = { "builtin:${it.index}:${it.id}" }) { track ->
+            QuickTrackChoice(
+                label = localizedTrackDisplayName(track.label, track.language, track.index),
+                selected = selectedAddonSubtitleId == null && track.index == selectedSubtitleIndex,
+                onClick = { onSubtitleSelected(track.index) },
+            )
+        }
+        items(addonSubtitles.withQuickTrackKeys(), key = { it.first }) { (_, subtitle) ->
+            QuickTrackChoice(
+                label = subtitle.display.ifBlank { languageLabelForCode(subtitle.language) },
+                selected = subtitle.matchesSelection(selectedAddonSubtitleId),
+                onClick = { onAddonSubtitleSelected(subtitle) },
+            )
+        }
+        if (isLoadingAddonSubtitles) {
+            item {
+                Text(
+                    text = stringResource(Res.string.compose_player_fetch_subtitles) + "…",
+                    color = Color.White.copy(alpha = 0.66f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
+            }
+        } else if (addonSubtitles.isEmpty()) {
+            item {
+                NetflixTextAction(stringResource(Res.string.compose_player_fetch_subtitles), onFetchAddonSubtitles)
+            }
+        }
+        item {
+            NetflixTextAction(stringResource(Res.string.compose_player_style), onOpenSubtitleSettings)
+        }
+    }
+}
+
+@Composable
+private fun NetflixTextAction(label: String, onClick: () -> Unit) {
+    Text(
+        text = label,
+        color = Color.White.copy(alpha = 0.7f),
+        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .tvFocusOutline(4.dp, strokeWidth = 2.dp)
+            .clickable(onClick = onClick)
+            .padding(start = 34.dp, top = 14.dp, bottom = 10.dp, end = 10.dp),
+    )
 }
 
 @Composable
@@ -177,30 +254,32 @@ private fun QuickTrackChoice(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val tokens = MaterialTheme.nuvio
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(4.dp))
+            .tvFocusOutline(4.dp, strokeWidth = 2.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 12.dp),
+            .heightIn(min = 46.dp)
+            .padding(end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(24.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.width(34.dp), contentAlignment = Alignment.Center) {
             if (selected) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = tokens.colors.onAccent,
-                    modifier = Modifier.size(18.dp),
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
         Text(
             text = label,
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
+            color = if (selected) Color.White else Color(0xFFB3B3B3),
             style = MaterialTheme.typography.bodyLarge.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                fontSize = 17.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

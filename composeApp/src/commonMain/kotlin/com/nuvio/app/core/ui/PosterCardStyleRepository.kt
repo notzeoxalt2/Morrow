@@ -12,10 +12,10 @@ import kotlin.math.roundToInt
 internal const val DefaultPosterCardWidthDp = 126
 internal const val DefaultPosterCardHeightDp = 189
 internal const val DefaultPosterCardCornerRadiusDp = 12
-internal const val DefaultHoverPreviewOpenDelayMillis = 2_000
-internal const val MinHoverPreviewOpenDelayMillis = 500
+internal const val DefaultHoverPreviewOpenDelayMillis = 3_000
+internal const val MinHoverPreviewOpenDelayMillis = 250
 internal const val MaxHoverPreviewOpenDelayMillis = 5_000
-internal const val HoverPreviewOpenDelayStepMillis = 500
+internal const val HoverPreviewOpenDelayStepMillis = 250
 internal const val DefaultHoverPreviewTrailerStartSeconds = 0
 internal const val MinHoverPreviewTrailerStartSeconds = 0
 internal const val MaxHoverPreviewTrailerStartSeconds = 5
@@ -217,12 +217,15 @@ object PosterCardStyleRepository {
     }
 }
 
-private fun normalizeHoverPreviewOpenDelayMillis(delayMillis: Int): Int =
-    ((delayMillis.coerceIn(
+private fun normalizeHoverPreviewOpenDelayMillis(rawDelayMillis: Int): Int {
+    // Earlier builds stored 2000 or 500 as the default; move them to the 3 s default.
+    val delayMillis = if (rawDelayMillis == 2_000 || rawDelayMillis == 500) DefaultHoverPreviewOpenDelayMillis else rawDelayMillis
+    return ((delayMillis.coerceIn(
         MinHoverPreviewOpenDelayMillis,
         MaxHoverPreviewOpenDelayMillis,
     ) / HoverPreviewOpenDelayStepMillis.toFloat()).roundToInt() * HoverPreviewOpenDelayStepMillis)
         .coerceIn(MinHoverPreviewOpenDelayMillis, MaxHoverPreviewOpenDelayMillis)
+}
 
 private fun normalizeHoverPreviewTrailerStartSeconds(startSeconds: Int): Int =
     ((startSeconds.coerceIn(

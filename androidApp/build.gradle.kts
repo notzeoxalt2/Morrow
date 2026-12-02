@@ -37,6 +37,10 @@ val sentryOrg = envOrLocalProperty("SENTRY_ORG")
 val sentryProject = envOrLocalProperty("SENTRY_PROJECT")
 val sentryMappingUploadEnabled = sentryAuthToken != null && sentryOrg != null && sentryProject != null
 val appVersionConfigFile = rootProject.file("iosApp/Configuration/Version.xcconfig")
+val sideloadApplicationId = providers.environmentVariable("NUVIO_SIDELOAD_APPLICATION_ID")
+    .orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
 val releaseAppVersionName = providers.gradleProperty("nuvio.app.versionName").orNull
     ?: readXcconfigValue(appVersionConfigFile, "MARKETING_VERSION")
     ?: error("MARKETING_VERSION is missing from ${appVersionConfigFile.path}")
@@ -65,7 +69,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.nuvio.app"
+        applicationId = sideloadApplicationId ?: "com.nuvio.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = releaseAppVersionCode
@@ -73,13 +77,24 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    flavorDimensions += "distribution"
+    flavorDimensions += listOf("distribution", "device")
     productFlavors {
         create("full") {
             dimension = "distribution"
         }
         create("playstore") {
             dimension = "distribution"
+        }
+        // Separate phone and TV APKs. Same package id, so an existing install upgrades
+        // in place; the TV build always runs the TV UI and only updates from TV assets.
+        create("phone") {
+            dimension = "device"
+            isDefault = true
+            manifestPlaceholders["morrowDeviceMode"] = "phone"
+        }
+        create("tv") {
+            dimension = "device"
+            manifestPlaceholders["morrowDeviceMode"] = "tv"
         }
     }
 
@@ -144,7 +159,7 @@ android {
 
 androidComponents {
     onVariants(selector().withBuildType("debug")) { variant ->
-        variant.applicationId.set("com.nuviodebug.com")
+        variant.applicationId.set(sideloadApplicationId ?: "com.nuviodebug.com")
     }
 }
 

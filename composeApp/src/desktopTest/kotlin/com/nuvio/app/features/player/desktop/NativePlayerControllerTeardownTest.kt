@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player.desktop
 
+import java.net.URLDecoder
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -79,8 +80,14 @@ class NativePlayerControllerTeardownTest {
         val controller = NativePlayerController(
             host = NativePlayerHost(),
             nativeCreate = { _, source, _, _, _, _, _, _, _ ->
-                createdSources += source
-                when (source) {
+                // Desktop quality/header configuration wraps remote URLs in the
+                // local stream proxy. Assert lifecycle ordering against the
+                // original source instead of assuming nativeCreate sees it raw.
+                val originalSource = runCatching {
+                    URLDecoder.decode(source.substringAfter("url="), "UTF-8").substringBefore("&h=")
+                }.getOrDefault(source)
+                createdSources += originalSource
+                when (originalSource) {
                     sourceA -> {
                         createAStarted.countDown()
                         allowCreateA.await()

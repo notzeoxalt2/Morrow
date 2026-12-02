@@ -12,16 +12,30 @@ import com.nuvio.app.features.debrid.DirectDebridStreamPreparer
 import com.nuvio.app.features.debrid.LocalDebridAvailabilityService
 import com.nuvio.app.features.details.MetaDetailsRepository
 import com.nuvio.app.features.details.absoluteEpisodeNumber
+import com.nuvio.app.features.details.isAnimeContent
+import com.nuvio.app.features.anime.AnimeMetadataService
+import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.p2p.P2pSettingsRepository
 import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.plugins.PluginsUiState
+import com.nuvio.app.features.plugins.MAX_CONCURRENT_PLUGIN_STREAM_LOOKUPS
+import com.nuvio.app.features.plugins.animeRequestType
 import com.nuvio.app.features.plugins.normalizePluginType
 import com.nuvio.app.features.plugins.episodeArgument
 import com.nuvio.app.features.plugins.requiresVerifiedAbsoluteAnimeEpisode
+import com.nuvio.app.features.plugins.requiresVerifiedAnimeEpisodeNumbering
+import com.nuvio.app.features.plugins.needsAbsoluteAnimeEpisodeHint
 import com.nuvio.app.features.plugins.PLUGIN_VERIFIED_ANIME_MAPPING_REQUIRED
+import com.nuvio.app.features.plugins.PLUGIN_ANIME_EPISODE_FORMAT_UNVERIFIED
 import com.nuvio.app.features.plugins.pluginExecutionTimeoutMs
 import com.nuvio.app.features.plugins.contentParentId
 import com.nuvio.app.features.plugins.pluginContentId
+import com.nuvio.app.features.plugins.animeProviderLookupId
+import com.nuvio.app.features.plugins.animeEntryCoordinate
+import com.nuvio.app.features.plugins.usesAniListEntryEpisodeNumbering
+import com.nuvio.app.features.plugins.pluginLookupIdForScraper
+import com.nuvio.app.features.plugins.isAnimeProvider
+import com.nuvio.app.features.plugins.resolvePluginAnimeTitle
 import com.nuvio.app.features.tmdb.TmdbService
 import com.nuvio.app.features.streams.AddonStreamGroup
 import com.nuvio.app.features.streams.InstalledStreamAddonTarget
@@ -32,24 +46,32 @@ import com.nuvio.app.features.streams.StreamItem
 import com.nuvio.app.features.streams.StreamLoadCompletion
 import com.nuvio.app.features.streams.StreamParser
 import com.nuvio.app.features.streams.StreamSessionCache
+import com.nuvio.app.features.streams.streamSourceCacheScope
 import com.nuvio.app.features.streams.StreamsUiState
 import com.nuvio.app.features.streams.fetchStreams
 import com.nuvio.app.features.streams.runCatchingUnlessCancelled
-import com.nuvio.app.features.streams.sourceCategories
+import com.nuvio.app.features.streams.streamSourceCategories
 import com.nuvio.app.features.streams.sortedForGroupedDisplay
-import com.nuvio.app.features.streams.streamRequestTypes
+import com.nuvio.app.features.streams.streamRequests
+import com.nuvio.app.features.streams.lookupWithOptionalEpisodeHint
+import com.nuvio.app.features.streams.mediaProviderLookupId
 import com.nuvio.app.features.streams.streamAddonInstanceId
-import com.nuvio.app.features.streams.supportsStream
 import com.nuvio.app.features.streams.toEmptyStateReason
 import com.nuvio.app.features.streams.toPluginProviderGroups
+import com.nuvio.app.features.streams.toLoadingStreamGroup
 import com.nuvio.app.features.streams.matchesRequestedEpisode
+import com.nuvio.app.features.streams.matchesRequestedAnimeEpisode
+import com.nuvio.app.features.streams.filterPluginEpisodeResults
+import com.nuvio.app.features.streams.failureMessage
 import com.nuvio.app.features.streams.upsertStreamGroupByProviderId
 import com.nuvio.app.features.streams.toStreamItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -87,6 +109,7 @@ object PlayerStreamsRepository {
         videoId: String,
         season: Int? = null,
         episode: Int? = null,
+        title: String? = null,
         forceRefresh: Boolean = false,
     ) {
         fetchStreams(
@@ -95,6 +118,7 @@ object PlayerStreamsRepository {
             videoId = videoId,
             season = season,
             episode = episode,
+            fallbackTitle = title,
             forceRefresh = forceRefresh,
             stateFlow = _sourceState,
             requestKeyHolder = { sourceRequestKey },
@@ -109,6 +133,7 @@ object PlayerStreamsRepository {
         videoId: String,
         season: Int? = null,
         episode: Int? = null,
+        title: String? = null,
         forceRefresh: Boolean = false,
     ) {
         fetchStreams(
@@ -117,6 +142,7 @@ object PlayerStreamsRepository {
             videoId = videoId,
             season = season,
             episode = episode,
+            fallbackTitle = title,
             forceRefresh = forceRefresh,
             stateFlow = _episodeStreamsState,
             requestKeyHolder = { episodeStreamsRequestKey },
@@ -196,6 +222,7 @@ object PlayerStreamsRepository {
         videoId: String,
         season: Int?,
         episode: Int?,
+        fallbackTitle: String?,
         forceRefresh: Boolean,
         stateFlow: MutableStateFlow<StreamsUiState>,
         requestKeyHolder: () -> String?,
@@ -209,7 +236,13 @@ object PlayerStreamsRepository {
         } else {
             PluginsUiState(pluginsEnabled = false)
         }
-        val requestKey = "$type::$videoId::$season::$episode::pluginsGrouped=${pluginUiState.groupStreamsByRepository}"
+        val addonUiState = AddonRepository.uiState.value
+        val streamCacheScope = streamSourceCacheScope(
+            profileId = ProfileRepository.activeProfileId,
+            addons = addonUiState.addons,
+            scrapers = pluginUiState.scrapers,
+        )
+        val requestKey = "$type::$videoId::$season::$episode::title=${fallbackTitle.orEmpty()}::pluginsGrouped=${pluginUiState.groupStreamsByRepository}"
         PluginRepository.setLocalPluginSearchPaused(false)
         val current = stateFlow.value
         if (
@@ -256,6 +289,7 @@ object PlayerStreamsRepository {
                 videoId = videoId,
                 season = season,
                 episode = episode,
+                sourceScope = streamCacheScope,
             )
         } else false
 
@@ -265,10 +299,14 @@ object PlayerStreamsRepository {
                 videoId = videoId,
                 season = season,
                 episode = episode,
+                sourceScope = streamCacheScope,
             )
         } else null
 
-        if (isCacheComplete && cachedSessionStreams != null && cachedSessionStreams.isNotEmpty()) {
+        // Re-query providers that failed/returned nothing last time instead of showing "0" forever.
+        val cacheHasFailedProviders = cachedSessionStreams.orEmpty()
+            .any { it.streams.isEmpty() || it.error != null }
+        if (isCacheComplete && cachedSessionStreams != null && cachedSessionStreams.isNotEmpty() && !cacheHasFailedProviders) {
             log.i { "PlayerStreamsRepo instant complete cache hit: ${cachedSessionStreams.size} stream groups for $type $videoId (S$season:E$episode)" }
             val presentedGroups = cachedSessionStreams.map { group ->
                 val badgeGroup = StreamBadgePresentation.apply(
@@ -288,25 +326,23 @@ object PlayerStreamsRepository {
             return
         }
 
-        val installedAddons = AddonRepository.uiState.value.addons.enabledAddons()
+        val installedAddons = addonUiState.addons.enabledAddons()
         PlayerSettingsRepository.ensureLoaded()
         val playerSettings = PlayerSettingsRepository.uiState.value
         val resolvedParentId = contentParentId(videoId).takeIf { it.isNotBlank() } ?: videoId
         val meta = MetaDetailsRepository.getActiveMeta(resolvedParentId)
             ?: MetaDetailsRepository.getActiveMeta(videoId)
-        val isAnime = type.equals("anime", ignoreCase = true) ||
-            videoId.startsWith("kitsu:") || videoId.startsWith("mal:") || videoId.startsWith("anilist:") ||
-            resolvedParentId.startsWith("kitsu:") || resolvedParentId.startsWith("mal:") || resolvedParentId.startsWith("anilist:") ||
-            meta?.genres?.any { it.equals("Anime", ignoreCase = true) || it.contains("anime", ignoreCase = true) } == true ||
-            (meta?.genres?.any { it.contains("animation", ignoreCase = true) } == true &&
-                (meta.country?.contains("JP", ignoreCase = true) == true ||
-                 meta.country?.contains("Japan", ignoreCase = true) == true ||
-                 meta.language?.equals("ja", ignoreCase = true) == true ||
-                 meta.language?.contains("Japanese", ignoreCase = true) == true))
+        val isAnime = isAnimeContent(type, videoId, resolvedParentId, meta)
 
         val effectiveType = if (isAnime) "anime" else type
+        val isAnimeSeries = isAnime && (season != null || episode != null || meta?.videos?.any { (it.season ?: 0) > 0 } == true)
+        val fallbackMediaLookupId = mediaProviderLookupId(videoId, resolvedParentId, meta?.imdbId)
+        val existingAnimeProviderId = animeProviderLookupId(meta, fallbackMediaLookupId)
+        val requestedAbsoluteAnimeEpisode = if (isAnime) meta?.absoluteEpisodeNumber(season, episode) else null
         val pluginScrapers = if (AppFeaturePolicy.pluginsEnabled) {
-            PluginRepository.getEnabledScrapersForType(effectiveType).filter { scraper ->
+            val availableScrapers = if (isAnime) PluginRepository.getEnabledScrapersForAnime(isAnimeSeries)
+            else PluginRepository.getEnabledScrapersForType(effectiveType)
+            availableScrapers.filter { scraper ->
                 val isAnimeScraper = scraper.supportedTypes.any { normalizePluginType(it) == "anime" } ||
                     scraper.repositoryUrl.contains("anime", ignoreCase = true) ||
                     scraper.id.contains("anime", ignoreCase = true) ||
@@ -336,13 +372,25 @@ object PlayerStreamsRepository {
         val streamAddons = installedAddons
             .mapNotNull { addon ->
                 val manifest = addon.manifest ?: return@mapNotNull null
-                if (!manifest.supportsStream(effectiveType, videoId)) return@mapNotNull null
+                val requests = manifest.streamRequests(
+                    type = effectiveType,
+                    videoId = videoId,
+                    animeLookupId = existingAnimeProviderId?.takeIf { isAnime },
+                    mediaLookupId = fallbackMediaLookupId,
+                    mediaAlternateLookupIds = listOfNotNull(meta?.imdbId),
+                    season = season,
+                    episode = episode,
+                    absoluteAnimeEpisode = requestedAbsoluteAnimeEpisode,
+                    animeEpisodeNumbering = manifest.animeEpisodeNumbering,
+                    animeIsSeries = isAnimeSeries,
+                )
+                if (requests.isEmpty()) return@mapNotNull null
 
                 InstalledStreamAddonTarget(
                     addonName = addon.displayTitle.ifBlank { manifest.name },
                     addonId = addon.streamAddonInstanceId(manifest.id),
                     manifest = manifest,
-                    requestTypes = manifest.streamRequestTypes(effectiveType, videoId),
+                    requests = requests,
                 )
             }
 
@@ -370,17 +418,11 @@ object PlayerStreamsRepository {
             AddonStreamGroup(
                 addonName = addon.addonName,
                 addonId = addon.addonId,
+                sourceCategories = addon.manifest.streamSourceCategories(),
                 streams = emptyList(),
                 isLoading = true,
             )
-        } + pluginProviderGroups.map { providerGroup ->
-            AddonStreamGroup(
-                addonName = providerGroup.addonName,
-                addonId = providerGroup.addonId,
-                streams = emptyList(),
-                isLoading = true,
-            )
-        } + offlineAnimeGroups).distinctBy { it.addonId }, installedAddonOrder)
+        } + pluginProviderGroups.map { it.toLoadingStreamGroup() } + offlineAnimeGroups).distinctBy { it.addonId }, installedAddonOrder)
         val isInitiallyLoading = initialGroups.any { it.isLoading }
         stateFlow.value = StreamsUiState(
             groups = initialGroups,
@@ -434,6 +476,7 @@ object PlayerStreamsRepository {
                             episode = episode,
                             groups = updated,
                             isComplete = !anyLoading,
+                            sourceScope = streamCacheScope,
                         )
                     }
                     current.copy(
@@ -485,105 +528,203 @@ object PlayerStreamsRepository {
             streamAddons.forEach { addon ->
                 launch {
                     val displayName = addon.addonName
-                    val group = addon.fetchStreams(videoId, forceRefresh).fold(
+                    val group = addon.fetchStreams(forceRefresh).fold(
                         onSuccess = { streams ->
-                            val matchingStreams = streams.filter { it.matchesRequestedEpisode(season, episode) }
-                            log.d { "fetched $panelName request=$requestKey addon=$displayName streams=${matchingStreams.size} types=${addon.requestTypes}" }
-                            AddonStreamGroup(displayName, addon.addonId, matchingStreams, isLoading = false)
+                            val matchingStreams = streams.filter { stream ->
+                                if (isAnime) stream.matchesRequestedAnimeEpisode(
+                                    season = season,
+                                    episode = episode,
+                                    absoluteEpisode = requestedAbsoluteAnimeEpisode,
+                                    numbering = addon.manifest.animeEpisodeNumbering,
+                                ) else stream.matchesRequestedEpisode(season, episode)
+                            }
+                            log.d { "fetched $panelName request=$requestKey addon=$displayName streams=${matchingStreams.size} routes=${addon.requests}" }
+                            AddonStreamGroup(
+                                addonName = displayName,
+                                addonId = addon.addonId,
+                                streams = matchingStreams,
+                                isLoading = false,
+                                sourceCategories = addon.manifest.streamSourceCategories(),
+                            )
                         },
                         onFailure = { err ->
-                            log.w(err) { "failed $panelName request=$requestKey addon=$displayName types=${addon.requestTypes}" }
-                            AddonStreamGroup(displayName, addon.addonId, emptyList(), isLoading = false, error = err.message)
+                            log.w(err) { "failed $panelName request=$requestKey addon=$displayName routes=${addon.requests}" }
+                            AddonStreamGroup(
+                                addonName = displayName,
+                                addonId = addon.addonId,
+                                streams = emptyList(),
+                                isLoading = false,
+                                error = err.message,
+                                sourceCategories = addon.manifest.streamSourceCategories(),
+                            )
                         },
                     )
                     publishCompletion(StreamLoadCompletion.Addon(group))
                 }
             }
 
-            val resolvedParentId = contentParentId(videoId).takeIf { it.isNotBlank() } ?: videoId
-            val meta = MetaDetailsRepository.getActiveMeta(resolvedParentId)
-                ?: MetaDetailsRepository.getActiveMeta(videoId)
-            val cleanTitle = meta?.name ?: resolvedParentId
-            val mediaLookupId = when {
-                resolvedParentId.startsWith("anilist:") || resolvedParentId.startsWith("mal:") || resolvedParentId.startsWith("kitsu:") -> resolvedParentId
-                !meta?.imdbId.isNullOrBlank() -> meta?.imdbId
-                videoId.startsWith("tt") -> videoId.substringBefore(":")
-                resolvedParentId.startsWith("tt") -> resolvedParentId
-                else -> null
-            }
+            val cleanTitle = resolvePluginAnimeTitle(
+                providerEntryTitle = null,
+                metadataTitle = meta?.name,
+                fallbackTitle = fallbackTitle,
+                videoId = videoId,
+            ) ?: resolvedParentId
+            val animeProviderAniListId = if (
+                isAnime && existingAnimeProviderId?.startsWith("anilist:", ignoreCase = true) != true &&
+                pluginProviderGroups.any { group -> group.scrapers.any { it.isAnimeProvider() } }
+            ) {
+                async {
+                    withTimeoutOrNull(1_800L) {
+                        AnimeMetadataService.resolveAniListId(meta, cleanTitle, fallbackMediaLookupId)
+                    }
+                }
+            } else null
             val metaYear = meta?.releaseInfo?.take(4)
-            val isAnime = type.equals("anime", ignoreCase = true) ||
-                videoId.startsWith("kitsu:") || videoId.startsWith("mal:") || videoId.startsWith("anilist:") ||
-                resolvedParentId.startsWith("kitsu:") || resolvedParentId.startsWith("mal:") || resolvedParentId.startsWith("anilist:") ||
-                meta?.genres?.any { it.equals("Anime", ignoreCase = true) || it.contains("anime", ignoreCase = true) } == true ||
-                (meta?.genres?.any { it.contains("animation", ignoreCase = true) } == true &&
-                    (meta.country?.contains("JP", ignoreCase = true) == true || meta.country?.contains("Japan", ignoreCase = true) == true ||
-                        meta.language?.equals("ja", ignoreCase = true) == true || meta.language?.contains("Japanese", ignoreCase = true) == true))
             val absoluteAnimeEpisode = if (isAnime) meta?.absoluteEpisodeNumber(season, episode) else null
+            val episodeAnimeMalId = if (isAnime) meta?.videos?.firstOrNull { it.season == season && it.episode == episode }?.animeMalId else null
+            val isAnimeSeries = isAnime && (season != null || episode != null || meta?.videos?.any { (it.season ?: 0) > 0 } == true)
 
 
+            val absoluteAnimeEpisodeDeferred = if (
+                isAnime && absoluteAnimeEpisode == null && pluginProviderGroups.any { group ->
+                    group.scrapers.any {
+                        it.requiresVerifiedAbsoluteAnimeEpisode(season, null, isAnime) ||
+                            it.needsAbsoluteAnimeEpisodeHint(season, isAnime)
+                    }
+                }
+            ) {
+                async {
+                    MetaDetailsRepository.awaitAnimeAbsoluteEpisodeNumber(
+                        id = resolvedParentId,
+                        season = season,
+                        episode = episode,
+                    )
+                }
+            } else {
+                null
+            }
 
-            val pluginSemaphore = Semaphore(permits = 20)
+            val initialAnimeEntry = meta.animeEntryCoordinate(season, episode)
+            val animeEntryDeferred = if (isAnime && (season ?: 0) > 1 && initialAnimeEntry == null &&
+                pluginProviderGroups.any { group -> group.scrapers.any { it.usesAniListEntryEpisodeNumbering() } }) {
+                async { MetaDetailsRepository.awaitAnimeEntryCoordinate(resolvedParentId, season, episode) }
+            } else null
+            val pluginSemaphore = Semaphore(permits = MAX_CONCURRENT_PLUGIN_STREAM_LOOKUPS)
             pluginProviderGroups.forEach { providerGroup ->
                 val includeScraperNameInSubtitle = false
                 providerGroup.scrapers.forEach { scraper ->
-                    launch {
+                    // Preserve preferred provider ordering when acquiring the
+                    // bounded QuickJS worker pool, matching the stream picker.
+                    launch(start = CoroutineStart.UNDISPATCHED) {
                         log.d { "fetch $panelName request=$requestKey plugin=${scraper.name}" }
-                        val completion = if (scraper.requiresVerifiedAbsoluteAnimeEpisode(season, absoluteAnimeEpisode, isAnime)) {
+                        // Only providers with flat episode catalogs need the AniZip
+                        // mapping; all of them share one request, while season-local
+                        // providers can publish immediately.
+                        val needsEntry = isAnime && (season ?: 0) > 1 && scraper.usesAniListEntryEpisodeNumbering()
+                        val providerAnimeEntry = if (needsEntry) initialAnimeEntry ?: animeEntryDeferred?.await() else null
+                        val needsAbsoluteEpisodeHint = !needsEntry && scraper.needsAbsoluteAnimeEpisodeHint(season, isAnime)
+                        val requiresAbsoluteEpisode = !needsEntry &&
+                            scraper.requiresVerifiedAbsoluteAnimeEpisode(season, absoluteAnimeEpisode, isAnime)
+                        val providerAbsoluteEpisode = if (requiresAbsoluteEpisode) {
+                            absoluteAnimeEpisodeDeferred?.await() ?: absoluteAnimeEpisode
+                        } else {
+                            absoluteAnimeEpisode
+                        }
+                        val unverifiedNumbering = scraper.requiresVerifiedAnimeEpisodeNumbering(season, isAnime)
+                        val completion = if (unverifiedNumbering || (needsEntry && providerAnimeEntry == null) ||
+                            (!needsEntry && scraper.requiresVerifiedAbsoluteAnimeEpisode(season, providerAbsoluteEpisode, isAnime))) {
                             StreamLoadCompletion.PluginScraper(
                                 addonId = providerGroup.addonId,
                                 streams = emptyList(),
-                                error = PLUGIN_VERIFIED_ANIME_MAPPING_REQUIRED,
+                                error = when {
+                                    unverifiedNumbering -> PLUGIN_ANIME_EPISODE_FORMAT_UNVERIFIED
+                                    needsEntry -> "Could not match this episode to the provider's anime entry."
+                                    else -> PLUGIN_VERIFIED_ANIME_MAPPING_REQUIRED
+                                },
                             )
                         } else try {
-                            pluginSemaphore.withPermit {
-                                withTimeoutOrNull(pluginExecutionTimeoutMs(scraper.id) + 1_000L) {
-                                    val targetContentId = pluginContentId(
-                                        videoId = videoId,
-                                        season = season,
-                                        episode = episode,
-                                    )
-                                    PluginRepository.executeScraper(
-                                        scraper = scraper,
-                                        tmdbId = targetContentId,
-                                        mediaType = if (isAnime) "anime" else normalizePluginType(type),
-                                        season = season,
-                                        episode = scraper.episodeArgument(episode, absoluteAnimeEpisode, isAnime, season),
-                                        animeEpisodeNumber = absoluteAnimeEpisode.takeIf { isAnime },
-                                        animeTitle = meta?.name?.takeIf { isAnime },
-                                        animeSeasonEpisodeNumber = episode.takeIf { isAnime },
-                                    ).fold(
-                                        onSuccess = { results ->
-                                            val matchingResults = results.filter { it.matchesRequestedEpisode(season, episode) }
-                                            log.d { "fetched $panelName request=$requestKey plugin=${scraper.name} streams=${matchingResults.size}" }
-                                            StreamLoadCompletion.PluginScraper(
+                            val targetContentId = pluginContentId(
+                                videoId = videoId,
+                                season = season,
+                                episode = episode,
+                                preferredLookupId = pluginLookupIdForScraper(
+                                    meta = meta,
+                                    fallbackLookupId = fallbackMediaLookupId,
+                                    isAnime = isAnime,
+                                    isAnimeProvider = scraper.isAnimeProvider(),
+                                    resolvedAniListId = if (isAnime && scraper.isAnimeProvider()) {
+                                        providerAnimeEntry?.id ?: animeProviderAniListId?.await()
+                                    } else null,
+                                ),
+                            )
+                            val lookup = lookupWithOptionalEpisodeHint(
+                                initialEpisodeHint = providerAbsoluteEpisode,
+                                hintIsOptional = needsAbsoluteEpisodeHint && providerAbsoluteEpisode == null,
+                                resolveEpisodeHint = {
+                                    absoluteAnimeEpisodeDeferred?.await()
+                                },
+                                lookup = { episodeHint ->
+                                    pluginSemaphore.withPermit {
+                                        withTimeoutOrNull(pluginExecutionTimeoutMs(scraper.id) + 1_000L) {
+                                            PluginRepository.executeScraper(
+                                                scraper = scraper,
+                                                tmdbId = targetContentId,
+                                                mediaType = if (isAnime) scraper.animeRequestType(isAnimeSeries) ?: "anime"
+                                                    else normalizePluginType(type),
+                                                season = season,
+                                                episode = providerAnimeEntry?.episode ?: scraper.episodeArgument(episode, episodeHint, isAnime, season),
+                                                animeEpisodeNumber = episodeHint.takeIf { isAnime },
+                                                animeTitle = if (isAnime) {
+                                                    resolvePluginAnimeTitle(providerAnimeEntry?.title, meta?.name, fallbackTitle, videoId)
+                                                } else null,
+                                                animeSeasonEpisodeNumber = episode.takeIf { isAnime },
+                                                animeMalId = meta?.malId.takeIf { isAnime },
+                                                animeEpisodeMalId = episodeAnimeMalId,
+                                                animeEntryEpisodeNumber = providerAnimeEntry?.episode,
+                                            ).map { results ->
+                                                filterPluginEpisodeResults(
+                                                    results = results,
+                                                    scraper = scraper,
+                                                    isAnime = isAnime,
+                                                    season = season,
+                                                    episode = episode,
+                                                    absoluteEpisode = episodeHint,
+                                                    entryEpisode = providerAnimeEntry?.episode,
+                                                )
+                                            }
+                                        } ?: Result.failure(IllegalStateException("Scraper timed out"))
+                                    }
+                                },
+                                hasExactMatch = { result -> result.getOrNull()?.matched?.isNotEmpty() == true },
+                            )
+                            lookup.value.fold(
+                                onSuccess = { episodeFilter ->
+                                    log.d {
+                                        "fetched $panelName request=$requestKey plugin=${scraper.name} " +
+                                            "streams=${episodeFilter.matched.size} rejected=${episodeFilter.rejectedCount}"
+                                    }
+                                    StreamLoadCompletion.PluginScraper(
+                                        addonId = providerGroup.addonId,
+                                        streams = episodeFilter.matched.map { result ->
+                                            result.toStreamItem(
+                                                scraper = scraper,
+                                                addonName = providerGroup.addonName,
                                                 addonId = providerGroup.addonId,
-                                                streams = matchingResults.map { result ->
-                                                    result.toStreamItem(
-                                                        scraper = scraper,
-                                                        addonName = providerGroup.addonName,
-                                                        addonId = providerGroup.addonId,
-                                                        includeScraperNameInSubtitle = includeScraperNameInSubtitle,
-                                                    )
-                                                },
-                                                error = null,
+                                                includeScraperNameInSubtitle = includeScraperNameInSubtitle,
                                             )
                                         },
-                                        onFailure = { error ->
-                                            log.w(error) { "failed $panelName request=$requestKey plugin=${scraper.name}" }
-                                            StreamLoadCompletion.PluginScraper(
-                                                addonId = providerGroup.addonId,
-                                                streams = emptyList(),
-                                                error = error.message ?: getString(Res.string.streams_failed_to_load_scraper, scraper.name),
-                                            )
-                                        },
+                                        error = episodeFilter.failureMessage(season, episode),
                                     )
-                                } ?: StreamLoadCompletion.PluginScraper(
-                                    addonId = providerGroup.addonId,
-                                    streams = emptyList(),
-                                    error = "Scraper timed out",
-                                )
-                            }
+                                },
+                                onFailure = { error ->
+                                    log.w(error) { "failed $panelName request=$requestKey plugin=${scraper.name}" }
+                                    StreamLoadCompletion.PluginScraper(
+                                        addonId = providerGroup.addonId,
+                                        streams = emptyList(),
+                                        error = error.message ?: getString(Res.string.streams_failed_to_load_scraper, scraper.name),
+                                    )
+                                },
+                            )
                         } catch (t: Throwable) {
                             if (t is CancellationException) throw t
                             StreamLoadCompletion.PluginScraper(
@@ -647,6 +788,7 @@ object PlayerStreamsRepository {
                                     episode = episode,
                                     groups = updated,
                                     isComplete = !anyLoading,
+                                    sourceScope = streamCacheScope,
                                 )
                             }
                             current.copy(

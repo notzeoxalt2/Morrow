@@ -32,7 +32,10 @@ object PlayerNextEpisodeRules {
         thresholdPercent: Float,
         thresholdMinutesBeforeEnd: Float,
     ): Boolean {
-        val outroSegments = skipIntervals.filter { it.type in OUTRO_SEGMENT_TYPES }
+        val outroSegments = skipIntervals.filter { interval ->
+            AutoSkipSegmentType.fromSkipIntervalType(interval.type) == AutoSkipSegmentType.OUTRO &&
+                interval.fitsPlaybackDuration(durationMs)
+        }
 
         if (outroSegments.isNotEmpty()) {
             if (durationMs <= 0L) return false
@@ -109,8 +112,6 @@ object PlayerNextEpisodeRules {
         if (m1 != m2) return m1.compareTo(m2)
         return d1.compareTo(d2)
     }
-
-    val OUTRO_SEGMENT_TYPES = setOf("outro", "ed", "mixed-ed")
 }
 
 internal expect fun currentDateComponents(): DateComponents

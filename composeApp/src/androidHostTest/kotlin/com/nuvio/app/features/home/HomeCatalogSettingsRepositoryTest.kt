@@ -17,6 +17,9 @@ import com.nuvio.app.features.collection.CollectionRepository
 import com.nuvio.app.features.collection.CollectionSource
 import com.nuvio.app.features.collection.CollectionStorage
 import com.nuvio.app.features.profiles.ProfileRepository
+import com.nuvio.app.features.settings.AppLanguage
+import com.nuvio.app.features.settings.ThemeSettingsRepository
+import com.nuvio.app.features.settings.ThemeSettingsStorage
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -33,6 +36,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -45,6 +49,12 @@ class HomeCatalogSettingsRepositoryTest {
         originalLocale = Locale.getDefault()
         Locale.setDefault(Locale.ENGLISH)
         val context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("nuvio_addons", Context.MODE_PRIVATE).edit().clear().commit()
+        AddonStorage.initialize(context)
+        AddonRepository.clearLocalState()
+        context.getSharedPreferences("nuvio_theme_settings", Context.MODE_PRIVATE).edit().clear().commit()
+        ThemeSettingsStorage.initialize(context)
+        ThemeSettingsRepository.clearLocalState()
         val stored = context.getSharedPreferences("nuvio_home_catalog_settings", Context.MODE_PRIVATE)
         stored.edit().clear().commit()
         preferences = RecordingPreferences(stored)
@@ -60,13 +70,15 @@ class HomeCatalogSettingsRepositoryTest {
     @AfterTest
     fun clearState() {
         Locale.setDefault(originalLocale)
+        ThemeSettingsStorage.applySelectedAppLanguage(AppLanguage.DEVICE.code)
+        ThemeSettingsRepository.clearLocalState()
         HomeCatalogSettingsRepository.clearLocalState()
         CollectionRepository.clearLocalState()
         HomeRepository.clear()
     }
 
     @Test
-    fun unchangedCatalogsDoNotRewriteSettings() {
+    fun unchangedCatalogsDoNotRewriteSettings() = runBlocking {
         val addons = listOf(addon())
         HomeCatalogSettingsRepository.syncCatalogs(addons)
         val editCount = preferences.editCount
@@ -78,7 +90,7 @@ class HomeCatalogSettingsRepositoryTest {
     }
 
     @Test
-    fun unchangedCollectionsDoNotRewriteSettings() {
+    fun unchangedCollectionsDoNotRewriteSettings() = runBlocking {
         val collections = listOf(collection())
         HomeCatalogSettingsRepository.syncCollections(collections)
         val editCount = preferences.editCount
@@ -90,7 +102,7 @@ class HomeCatalogSettingsRepositoryTest {
     }
 
     @Test
-    fun collectionSyncReappliesInputsAfterCatalogSyncReplacedCollections() {
+    fun collectionSyncReappliesInputsAfterCatalogSyncReplacedCollections() = runBlocking {
         val collections = listOf(collection())
         HomeCatalogSettingsRepository.syncCollections(collections)
         HomeCatalogSettingsRepository.syncCatalogs(listOf(addon()))
@@ -105,7 +117,7 @@ class HomeCatalogSettingsRepositoryTest {
     }
 
     @Test
-    fun catalogSyncReappliesInputsAfterCollectionSyncReplacedCollections() {
+    fun catalogSyncReappliesInputsAfterCollectionSyncReplacedCollections() = runBlocking {
         val addons = listOf(addon())
         HomeCatalogSettingsRepository.syncCatalogs(addons)
         HomeCatalogSettingsRepository.syncCollections(listOf(collection()))
@@ -136,11 +148,15 @@ class HomeCatalogSettingsRepositoryTest {
             server.enqueue(MockResponse().setBody("""{"metas":[{"id":"old","type":"movie","name":"Old"}]}"""))
             server.enqueue(MockResponse().setBody("""{"metas":[{"id":"new","type":"movie","name":"New"}]}"""))
             try {
-                AddonStorage.saveInstalledAddonUrls(ProfileRepository.activeProfileId, listOf(server.url("/manifest.json").toString()))
+                val addonUrl = server.url("/manifest.json").toString()
+                val metadataUrl = "https://aiometadata.elfhosted.com/stremio/68638a9b-71bd-4b0a-aa34-c9e6c7667906/manifest.json"
+                AddonStorage.saveInstalledAddonUrls(ProfileRepository.activeProfileId, listOf(addonUrl, metadataUrl))
+                AddonStorage.saveAddonEnabledStates(ProfileRepository.activeProfileId, mapOf(metadataUrl to false))
                 AddonRepository.initialize()
                 withTimeout(5_000) { AddonRepository.awaitManifestsLoaded() }
-                val addons = AddonRepository.uiState.value.addons
-                assertNotNull(addons.single().manifest)
+                val addon = AddonRepository.uiState.value.addons.first { it.manifestUrl == addonUrl }
+                assertNotNull(addon.manifest)
+                val addons = listOf(addon)
                 HomeCatalogSettingsRepository.setHeroEnabled(true)
                 val initialCollection = collection().copy(
                     folders = listOf(CollectionFolder(
@@ -167,10 +183,10 @@ class HomeCatalogSettingsRepositoryTest {
                 HomeCatalogSettingsRepository.syncCollections(CollectionRepository.collections.value)
 
                 withTimeout(5_000) { HomeRepository.uiState.first { it.heroItems.singleOrNull()?.id == "new" } }
-                assertEquals(editCount + 1, preferences.editCount)
+                assertEquals(editCount, preferences.editCount)
                 HomeCatalogSettingsRepository.syncCatalogs(addons)
                 HomeCatalogSettingsRepository.syncCollections(CollectionRepository.collections.value)
-                assertEquals(editCount + 1, preferences.editCount)
+                assertEquals(editCount, preferences.editCount)
                 assertEquals(3, server.requestCount)
             } finally {
                 HomeRepository.clear()
@@ -181,7 +197,7 @@ class HomeCatalogSettingsRepositoryTest {
     }
 
     @Test
-    fun collectionSourceChangesAreAppliedWithTheSameTitleAndFolderCount() {
+    fun collectionSourceChangesDoNotRewriteUnchangedSettings() = runBlocking {
         val collection = collection()
         HomeCatalogSettingsRepository.syncCollections(listOf(collection))
         val editCount = preferences.editCount
@@ -194,27 +210,30 @@ class HomeCatalogSettingsRepositoryTest {
 
         HomeCatalogSettingsRepository.syncCollections(listOf(changed))
 
-        assertTrue(preferences.editCount > editCount)
+        assertEquals(editCount, preferences.editCount)
         assertEquals(settings, HomeCatalogSettingsRepository.uiState.value)
     }
 
     @Test
-    fun localeChangesRebuildCatalogAndCollectionLabels() {
+    fun appLanguageChangesInvalidateCatalogSyncWithoutRewritingPreferences() = runBlocking {
         val addons = listOf(addon())
         val collections = listOf(collection())
         HomeCatalogSettingsRepository.syncCatalogs(addons)
         HomeCatalogSettingsRepository.syncCollections(collections)
+        val originalLocaleKey = HomeCatalogSettingsRepository.currentCatalogLocaleKey()
         val editCount = preferences.editCount
 
-        Locale.setDefault(Locale.FRENCH)
+        ThemeSettingsRepository.setAppLanguage(AppLanguage.FRENCH)
+        val localizedLocaleKey = HomeCatalogSettingsRepository.currentCatalogLocaleKey()
         HomeCatalogSettingsRepository.syncCatalogs(addons)
         HomeCatalogSettingsRepository.syncCollections(collections)
 
-        assertEquals(editCount + 2, preferences.editCount)
+        assertTrue(originalLocaleKey != localizedLocaleKey)
+        assertEquals(editCount, preferences.editCount)
     }
 
     @Test
-    fun profileChangesRebuildTheSameCatalogAndCollectionInputs() {
+    fun profileChangesRebuildTheSameCatalogAndCollectionInputs() = runBlocking {
         val addons = listOf(addon())
         val collections = listOf(collection())
         HomeCatalogSettingsRepository.syncCatalogs(addons)
@@ -226,6 +245,32 @@ class HomeCatalogSettingsRepositoryTest {
         HomeCatalogSettingsRepository.syncCollections(collections)
 
         assertEquals(settings, HomeCatalogSettingsRepository.uiState.value)
+    }
+
+    @Test
+    fun profileRefreshShowsCachedCatalogBeforeTheNetworkResponse(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val addons = listOf(addon().copy(manifestUrl = server.url("/manifest.json").toString()))
+            server.enqueue(MockResponse().setBody("""{"metas":[{"id":"cached","type":"movie","name":"Cached"}]}"""))
+            HomeCatalogSettingsRepository.syncCatalogs(addons)
+            HomeRepository.refresh(addons)
+            withTimeout(5_000) {
+                HomeRepository.uiState.first { state -> state.sections.any { it.items.any { item -> item.id == "cached" } } }
+            }
+
+            HomeRepository.prepareForProfileSwitch()
+            server.enqueue(
+                MockResponse()
+                    .setBody("""{"metas":[{"id":"fresh","type":"movie","name":"Fresh"}]}""")
+                    .setBodyDelay(600, TimeUnit.MILLISECONDS),
+            )
+            HomeRepository.refresh(addons)
+
+            assertTrue(HomeRepository.uiState.value.sections.any { section -> section.items.any { it.id == "cached" } })
+            withTimeout(5_000) {
+                HomeRepository.uiState.first { state -> state.sections.any { it.items.any { item -> item.id == "fresh" } } }
+            }
+        }
     }
 
     private fun addon() = ManagedAddon(

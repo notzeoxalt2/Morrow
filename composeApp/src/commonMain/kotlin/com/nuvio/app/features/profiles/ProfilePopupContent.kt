@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -45,6 +46,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -78,6 +82,8 @@ internal fun ProfilePopupContent(
     onDismissRequest: () -> Unit,
     onProfileSelected: (NuvioProfile) -> Unit,
     onAddProfileRequested: () -> Unit,
+    onSettingsRequested: (() -> Unit)? = null,
+    settingsFocusRequester: FocusRequester? = null,
     onPinCancelled: () -> Unit,
     onPinVerified: (NuvioProfile) -> Unit,
 ) {
@@ -85,6 +91,7 @@ internal fun ProfilePopupContent(
     val shape = RoundedCornerShape(22.dp)
     val panelAlignment = if (opensBelow) Alignment.TopCenter else Alignment.BottomCenter
     val dismissPopup by rememberUpdatedState(onDismissRequest)
+    var settingsFocused by remember { mutableStateOf(false) }
     var panelBounds by remember { mutableStateOf(Rect.Zero) }
     val items: List<NuvioProfile?> = if (profiles.size < MAX_PROFILES) profiles + listOf(null) else profiles
     BoxWithConstraints(modifier.widthIn(max = 336.dp)) {
@@ -191,6 +198,36 @@ internal fun ProfilePopupContent(
                                         }
                                         repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                                     }
+                                }
+                            }
+                            if (onSettingsRequested != null) {
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(settingsFocusRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
+                                        .onFocusChanged { settingsFocused = it.isFocused }
+                                        .clip(tokens.shapes.compactCard)
+                                        .background(
+                                            if (settingsFocused) tokens.colors.accent.copy(alpha = 0.18f)
+                                            else tokens.colors.surfaceCard,
+                                        )
+                                        .selectable(selected = false, onClick = onSettingsRequested)
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Settings,
+                                        contentDescription = null,
+                                        tint = tokens.colors.textPrimary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(Res.string.compose_nav_settings),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = tokens.colors.textPrimary,
+                                    )
                                 }
                             }
                         }

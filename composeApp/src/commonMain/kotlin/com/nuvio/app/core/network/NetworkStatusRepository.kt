@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.details_check_connection
@@ -56,11 +57,13 @@ fun NetworkCondition.messageForEmptyState(): String =
     }
 
 object NetworkStatusRepository {
-    private const val REQUEST_TIMEOUT_MS = 4_500L
+    // A cold start (TLS + DNS + JVM warm-up) can exceed 4.5 s on its own; 8 s avoids false "offline".
+    private const val REQUEST_TIMEOUT_MS = 8_000L
     private const val FOREGROUND_REFRESH_DELAY_MS = 6_000L
     private const val FOREGROUND_FAILURE_CONFIRM_DELAY_MS = 2_000L
     private const val PUBLIC_PROBE_PRIMARY = "https://www.gstatic.com/generate_204"
     private const val PUBLIC_PROBE_FALLBACK = "https://cloudflare.com/cdn-cgi/trace"
+    private const val PUBLIC_PROBE_SECONDARY = "https://www.google.com/generate_204"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _uiState = MutableStateFlow(NetworkStatusUiState())
@@ -118,11 +121,9 @@ object NetworkStatusRepository {
 
         val previousCondition = _uiState.value.condition
         var nextCondition = probeCondition()
-        if (
-            confirmFailures &&
-            previousCondition == NetworkCondition.Online &&
-            nextCondition.isOfflineLike()
-        ) {
+        // Always re-check once before reporting offline: one slow probe must not
+        // show "No internet connection" on a working network.
+        if (nextCondition.isOfflineLike() && (confirmFailures || previousCondition != NetworkCondition.Online)) {
             delay(FOREGROUND_FAILURE_CONFIRM_DELAY_MS)
             nextCondition = probeCondition()
         }
@@ -154,8 +155,23 @@ object NetworkStatusRepository {
         return NetworkCondition.Online
     }
 
-    private suspend fun probePublicInternet(): Boolean =
-        probeReachable(PUBLIC_PROBE_PRIMARY) || probeReachable(PUBLIC_PROBE_FALLBACK)
+    /** Probes run in parallel; the first success wins (a slow fallback no longer adds its full timeout). */
+    private suspend fun probePublicInternet(): Boolean = kotlinx.coroutines.coroutineScope {
+        val probes = listOf(PUBLIC_PROBE_PRIMARY, PUBLIC_PROBE_SECONDARY, PUBLIC_PROBE_FALLBACK).map { url ->
+            async { probeReachable(url) }
+        }
+        var reachable = false
+        val remaining = probes.toMutableList()
+        while (remaining.isNotEmpty() && !reachable) {
+            val finished = kotlinx.coroutines.selects.select<Pair<kotlinx.coroutines.Deferred<Boolean>, Boolean>> {
+                remaining.forEach { probe -> probe.onAwait { probe to it } }
+            }
+            remaining.remove(finished.first)
+            reachable = finished.second
+        }
+        remaining.forEach { it.cancel() }
+        reachable
+    }
 
     private suspend fun probeReachable(
         url: String,

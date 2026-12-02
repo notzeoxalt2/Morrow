@@ -8,6 +8,26 @@ import kotlin.test.assertTrue
 class AddonModelsTest {
 
     @Test
+    fun `Morrow addon manifest episode numbering is normalized and validated`() {
+        val declared = AddonManifestParser.parse(
+            manifestUrl = "https://example.test/manifest.json",
+            payload = """{"id":"anime.test","name":"Anime","version":"1","types":["anime"],"resources":["stream"],"animeEpisodeNumbering":" Season-Local "}""",
+        )
+        val invalid = AddonManifestParser.parse(
+            manifestUrl = "https://example.test/manifest.json",
+            payload = """{"id":"anime.test","name":"Anime","version":"1","types":["anime"],"resources":["stream"],"animeEpisodeNumbering":"guess"}""",
+        )
+        val installment = AddonManifestParser.parse(
+            manifestUrl = "https://example.test/manifest.json",
+            payload = """{"id":"anime.test","name":"Anime","version":"1","types":["anime"],"resources":["stream"],"animeEpisodeNumbering":"AniList-Entry"}""",
+        )
+
+        assertEquals("season-local", declared.animeEpisodeNumbering)
+        assertEquals("anilist-entry", installment.animeEpisodeNumbering)
+        assertEquals(null, invalid.animeEpisodeNumbering)
+    }
+
+    @Test
     fun `disabled addon is installed but not active`() {
         val addon = ManagedAddon(
             manifestUrl = "https://example.test/manifest.json",

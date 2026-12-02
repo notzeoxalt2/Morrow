@@ -62,6 +62,7 @@ import com.nuvio.app.core.ui.NuvioScreen
 import com.nuvio.app.core.ui.NuvioScreenHeader
 import com.nuvio.app.core.ui.PlatformBackHandler
 import com.nuvio.app.core.ui.isLiquidGlassNativeTabBarSupported
+import com.nuvio.app.isTv
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.details.MetaScreenSettingsUiState
@@ -957,6 +958,11 @@ private fun TabletSettingsScreen(
     val activeCategory = SettingsCategory.valueOf(selectedCategory)
     val statusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val effectiveTopOffset = topChromePadding ?: (statusBarPadding + 24.dp)
+    // Android TV's expanded floating navigation bar is taller than the tablet
+    // chrome this settings layout was originally measured against. Keep the
+    // first page heading and settings section below the bar instead of letting
+    // them render underneath its translucent surface.
+    val contentTopOffset = effectiveTopOffset + if (isTv) 64.dp else 0.dp
 
     val navBarScrollState = LocalNuvioNavBarScrollState.current
 
@@ -1001,7 +1007,6 @@ private fun TabletSettingsScreen(
                 SettingsCategory.entries.forEach { category ->
                     SettingsSidebarItem(
                         label = stringResource(category.labelRes),
-                        icon = category.icon,
                         selected = category == activeCategory,
                         onClick = {
                             if (category != activeCategory || page != SettingsPage.Root) {
@@ -1104,7 +1109,7 @@ private fun TabletSettingsScreen(
                             .nestedScroll(rootSearchRevealConnection),
                         contentPadding = PaddingValues(
                             start = 40.dp,
-                            top = effectiveTopOffset,
+                            top = contentTopOffset,
                             end = 40.dp,
                             bottom = 40.dp + bottomOverlayPadding,
                         ),

@@ -21,6 +21,14 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -191,6 +199,8 @@ private fun EpisodesListPanelContent(
     }
     val seasonListState = rememberLazyListState()
     val episodeListState = rememberLazyListState()
+    val episodeGridState = rememberLazyGridState()
+    var showEpisodeGrid by remember { mutableStateOf(EpisodePanelViewPreference.grid) }
     var positionedSeasonRow by remember(availableSeasons) { mutableStateOf(false) }
     var positionedEpisodeList by remember(selectedSeason) { mutableStateOf(false) }
 
@@ -205,7 +215,7 @@ private fun EpisodesListPanelContent(
         }
     }
 
-    LaunchedEffect(selectedSeason, seasonEpisodes, currentSeason, currentEpisode) {
+    LaunchedEffect(selectedSeason, seasonEpisodes, currentSeason, currentEpisode, showEpisodeGrid) {
         if (seasonEpisodes.isEmpty()) return@LaunchedEffect
         val currentIndex = if (selectedSeason == currentSeason && currentEpisode != null) {
             seasonEpisodes.indexOfFirst { it.season == currentSeason && it.episode == currentEpisode }
@@ -213,6 +223,10 @@ private fun EpisodesListPanelContent(
             -1
         }
         val targetIndex = currentIndex.takeIf { it >= 0 } ?: 0
+        if (showEpisodeGrid) {
+            episodeGridState.scrollToItem(targetIndex)
+            return@LaunchedEffect
+        }
         if (positionedEpisodeList) episodeListState.animateScrollToItem(targetIndex)
         else {
             episodeListState.scrollToItem(targetIndex)
@@ -221,10 +235,13 @@ private fun EpisodesListPanelContent(
     }
 
     Column(modifier = modifier) {
-        if (availableSeasons.isNotEmpty()) {
+        if (availableSeasons.isNotEmpty() || seasonEpisodes.isNotEmpty()) Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             LazyRow(
                 state = seasonListState,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
             ) {
@@ -243,8 +260,17 @@ private fun EpisodesListPanelContent(
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.width(8.dp))
+            EpisodeSeasonChip(
+                label = if (showEpisodeGrid) "List" else "Grid",
+                isSelected = false,
+                onClick = {
+                    showEpisodeGrid = !showEpisodeGrid
+                    EpisodePanelViewPreference.grid = showEpisodeGrid
+                },
+            )
         }
+        if (availableSeasons.isNotEmpty() || seasonEpisodes.isNotEmpty()) Spacer(Modifier.height(12.dp))
 
         if (seasonEpisodes.isEmpty()) {
             Box(
@@ -258,6 +284,41 @@ private fun EpisodesListPanelContent(
                     color = tokens.colors.textMuted,
                     style = MaterialTheme.typography.bodyMedium,
                 )
+            }
+        } else if (showEpisodeGrid) {
+            LazyVerticalGrid(
+                state = episodeGridState,
+                columns = GridCells.Adaptive(minSize = 60.dp),
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
+            ) {
+                gridItemsIndexed(
+                    items = seasonEpisodes,
+                    key = { index, episode -> "grid:${episode.season}:${episode.episode}:${episode.id}#$index" },
+                ) { index, episode ->
+                    val isCurrent = episode.season == currentSeason && episode.episode == currentEpisode
+                    val episodeVideoId = buildPlaybackVideoId(
+                        parentMetaId = parentMetaId,
+                        seasonNumber = episode.season,
+                        episodeNumber = episode.episode,
+                        fallbackVideoId = episode.id,
+                    )
+                    val isWatched = progressByVideoId[episodeVideoId]?.isEffectivelyCompleted == true ||
+                        WatchingState.isEpisodeWatched(
+                            watchedKeys = watchedKeys,
+                            metaType = parentMetaType,
+                            metaId = parentMetaId,
+                            episode = episode,
+                        )
+                    EpisodeNumberBox(
+                        number = episode.episode ?: (index + 1),
+                        isCurrent = isCurrent,
+                        isWatched = isWatched,
+                        onClick = { onEpisodeSelected(episode) },
+                    )
+                }
             }
         } else {
             LazyColumn(
@@ -294,6 +355,54 @@ private fun EpisodesListPanelContent(
                 }
             }
         }
+    }
+}
+
+/** Remembers the grid/list choice for the rest of the app session. */
+private object EpisodePanelViewPreference {
+    var grid: Boolean = false
+}
+
+@Composable
+private fun EpisodeNumberBox(
+    number: Int,
+    isCurrent: Boolean,
+    isWatched: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    var focused by remember { mutableStateOf(false) }
+    val playingDescription = stringResource(Res.string.compose_player_playing)
+    val background = when {
+        isCurrent -> Color(0xFFF7BFE0)
+        focused -> Color(0xFF4A4D55)
+        isWatched -> Color(0xFF5E4E44)
+        else -> Color(0xFF34363D)
+    }
+    val textColor = when {
+        isCurrent -> Color(0xFF1B1B1F)
+        isWatched || focused -> Color.White
+        else -> Color(0xFFA5A8B0)
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(shape)
+            .background(background)
+            .then(if (focused) Modifier.border(2.dp, Color.White, shape) else Modifier)
+            .semantics { if (isCurrent) stateDescription = playingDescription }
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = number.toString(),
+            color = textColor,
+            fontSize = 17.sp,
+            fontWeight = if (isCurrent || isWatched) FontWeight.Bold else FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

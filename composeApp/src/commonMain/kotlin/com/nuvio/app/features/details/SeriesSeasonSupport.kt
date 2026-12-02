@@ -44,15 +44,16 @@ internal fun MetaDetails.groupedEpisodesForDisplay(): Map<Int, List<MetaVideo>> 
 /** Returns a verified AniZip broadcast number; never infer a flat-catalog number from list order. */
 internal fun MetaDetails.absoluteEpisodeNumber(season: Int?, episode: Int?): Int? {
     if (season == null || episode == null || season <= SPECIALS_SEASON_NUMBER || episode <= 0) return null
-    videos.firstOrNull { it.season == season && it.episode == episode }
-        ?.absoluteEpisodeNumber
-        ?.takeIf { it > 0 }
-        ?.let { return it }
-    return null
+    return videos.asSequence()
+        .filter { it.season == season && it.episode == episode }
+        .mapNotNull { it.absoluteEpisodeNumber?.takeIf { number -> number > 0 } }
+        .distinct()
+        .singleOrNull()
 }
 
 internal fun MetaDetails.isAnimeCatalog(): Boolean =
-    id.startsWith("anilist:", ignoreCase = true) ||
+    (malId?.let { it > 0 } == true) ||
+        id.startsWith("anilist:", ignoreCase = true) ||
         id.startsWith("mal:", ignoreCase = true) ||
         id.startsWith("kitsu:", ignoreCase = true) ||
         genres.any { it.contains("anime", ignoreCase = true) } ||
@@ -61,6 +62,21 @@ internal fun MetaDetails.isAnimeCatalog(): Boolean =
                 country?.contains("Japan", ignoreCase = true) == true ||
                 language?.equals("ja", ignoreCase = true) == true ||
                 language?.contains("Japanese", ignoreCase = true) == true))
+
+/** One anime decision shared by stream search, player lookup, and next-episode prefetch. */
+internal fun isAnimeContent(
+    requestedType: String?,
+    videoId: String?,
+    parentMetaId: String?,
+    meta: MetaDetails?,
+): Boolean = requestedType.equals("anime", ignoreCase = true) ||
+    videoId.isAnimeNamespaceId() ||
+    parentMetaId.isAnimeNamespaceId() ||
+    meta?.type?.equals("anime", ignoreCase = true) == true ||
+    meta?.isAnimeCatalog() == true
+
+private fun String?.isAnimeNamespaceId(): Boolean =
+    this?.trim()?.substringBefore(':')?.lowercase() in setOf("anilist", "mal", "kitsu")
 
 /**
  * Keep short, genuinely split anime in season view by default. Very long catalogs

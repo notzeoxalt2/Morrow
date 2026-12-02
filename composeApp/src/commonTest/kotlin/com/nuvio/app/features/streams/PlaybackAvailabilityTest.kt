@@ -25,11 +25,29 @@ class PlaybackAvailabilityTest {
     }
 
     @Test
-    fun `stream addons must support the requested type and id`() {
+    fun `stream addons are gated by declared type before id crosswalk`() {
         val addons = listOf(addon())
         assertFalse(available(addons = addons, type = "series"))
-        assertFalse(available(addons = addons, videoId = "kitsu:123"))
+        // Availability is a capability check. The resolver applies ID prefixes and
+        // metadata crosswalks when it constructs the actual stream requests.
+        assertTrue(available(addons = addons, videoId = "kitsu:123"))
         assertTrue(available(addons = listOf(addon(prefixes = emptyList())), videoId = "kitsu:123"))
+    }
+
+    @Test
+    fun `anime playback readiness respects film and episode route types`() {
+        val animeAddon = addon(types = listOf("anime"))
+        val tvAddon = addon(types = listOf("tv"))
+        val movieAddon = addon(types = listOf("movie"))
+
+        assertTrue(available(addons = listOf(animeAddon), type = "anime"))
+        assertFalse(available(addons = listOf(tvAddon), type = "anime"))
+        assertFalse(available(addons = listOf(movieAddon), type = "anime"))
+
+        assertTrue(hasCompatiblePlaybackSource(listOf(tvAddon), PluginsUiState(), "anime", "kitsu:123", animeIsSeries = true))
+        assertFalse(hasCompatiblePlaybackSource(listOf(movieAddon), PluginsUiState(), "anime", "kitsu:123", animeIsSeries = true))
+        assertTrue(hasCompatiblePlaybackSource(listOf(movieAddon), PluginsUiState(), "anime", "kitsu:123", animeIsSeries = false))
+        assertFalse(hasCompatiblePlaybackSource(listOf(tvAddon), PluginsUiState(), "anime", "kitsu:123", animeIsSeries = false))
     }
 
     @Test
@@ -64,6 +82,7 @@ class PlaybackAvailabilityTest {
     private fun addon(
         resource: String = "stream",
         prefixes: List<String> = listOf("tt"),
+        types: List<String> = listOf("movie"),
     ): ManagedAddon = ManagedAddon(
         manifestUrl = "https://example.com/manifest.json",
         manifest = AddonManifest(
@@ -71,8 +90,8 @@ class PlaybackAvailabilityTest {
             name = "Test",
             description = "",
             version = "1.0.0",
-            resources = listOf(AddonResource(resource, listOf("movie"), prefixes)),
-            types = listOf("movie"),
+            resources = listOf(AddonResource(resource, types, prefixes)),
+            types = types,
             transportUrl = "https://example.com",
         ),
     )

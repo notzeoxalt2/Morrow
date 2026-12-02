@@ -1,5 +1,7 @@
 package com.nuvio.app
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.MutableTransitionState
@@ -28,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -99,6 +102,8 @@ import com.nuvio.app.features.cloud.providerPosterUrl
 import com.nuvio.app.features.collection.CollectionRepository
 import com.nuvio.app.features.collection.CollectionSyncService
 import com.nuvio.app.features.details.MetaDetailsRepository
+import com.nuvio.app.features.details.firstReleasedPlayableEpisode
+import com.nuvio.app.features.details.seriesPrimaryAction
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.downloads.DownloadItem
 import com.nuvio.app.features.downloads.DownloadSubtitles
@@ -106,6 +111,7 @@ import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.home.HomeCatalogSection
 import com.nuvio.app.features.home.HomeCatalogSettingsRepository
 import com.nuvio.app.features.home.HomeRepository
+import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.home.buildAddonCatalogRefreshSignature
 import com.nuvio.app.features.home.components.shouldBlurContinueWatchingArtwork
 import com.nuvio.app.features.library.LibraryItem
@@ -168,6 +174,7 @@ import com.nuvio.app.features.watching.application.WatchingState
 import com.nuvio.app.features.watching.domain.isShortPlaceholderDuration
 import com.nuvio.app.features.watchprogress.ContinueWatchingItem
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
+import com.nuvio.app.features.watchprogress.CurrentDateProvider
 import com.nuvio.app.features.watchprogress.ResumePromptRepository
 import com.nuvio.app.features.watchprogress.WatchProgressPlaybackSession
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
@@ -181,6 +188,7 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -215,10 +223,7 @@ internal fun MainAppContent(
 ) {
         val navBackStack = rememberNavBackStack(navigationSavedStateConfiguration, initialRoute)
         val posterNavigation = remember { PosterNavigationState() }
-        val metaScreenSettings by remember {
-            MetaScreenSettingsRepository.ensureLoaded()
-            MetaScreenSettingsRepository.uiState
-        }.collectAsStateWithLifecycle()
+        val metaScreenSettings by MetaScreenSettingsRepository.uiState.collectAsStateWithLifecycle()
         val posterNavigationEnabled = supportsPosterNavigationMotion &&
             metaScreenSettings.posterTransitionEnabled && onNavigate == null
         val routeDisposalDecorator = remember {
@@ -242,18 +247,44 @@ internal fun MainAppContent(
         val uriHandler = LocalUriHandler.current
         val coroutineScope = rememberCoroutineScope()
         var selectedTab by rememberSaveable(initialTab) { mutableStateOf(initialTab) }
+        val desktopUiControlEnabled by DesktopUiControlBridgeState.enabled.collectAsStateWithLifecycle()
         var searchFocusRequestCount by remember { mutableStateOf(0) }
         val homeScrollToTopRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
         val searchScrollToTopRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
         val searchListState = rememberLazyListState()
         val libraryScrollToTopRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
         val settingsRootActionRequests = remember { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+        var profileSwitchLoading by remember { mutableStateOf(false) }
 
         LaunchedEffect(ownsAppRuntime) {
-            if (!ownsAppRuntime) return@LaunchedEffect
-            warmProfileBoundRepositories()
+            if (ownsAppRuntime) {
+                warmProfileBoundRepositories()
+            } else {
+                // Native navigation can mount a secondary surface before Home.
+                // Load its initial state away from the UI thread as well.
+                withContext(Dispatchers.Default) {
+                    MetaScreenSettingsRepository.ensureLoaded()
+                    AddonRepository.initialize()
+                    LibraryRepository.ensureLoaded()
+                    PlayerSettingsRepository.ensureLoaded()
+                    P2pSettingsRepository.ensureLoaded()
+                    WatchedRepository.ensureLoaded()
+                    DownloadsRepository.ensureLoaded()
+                }
+            }
         }
         val currentRoute = navBackStack.lastOrNull() as? AppRoute
+        LaunchedEffect(desktopUiControlEnabled, currentRoute, selectedTab) {
+            if (desktopUiControlEnabled) {
+                DesktopUiControlBridgeState.publish(
+                    DesktopUiControlSnapshot(
+                        route = currentRoute?.let { it::class.simpleName } ?: "unknown",
+                        tab = selectedTab.name,
+                        title = currentRoute?.title,
+                    ),
+                )
+            }
+        }
         var registeredPlayerSystemBack by remember {
             mutableStateOf<Pair<PlayerRoute, () -> Unit>?>(null)
         }
@@ -294,14 +325,8 @@ internal fun MainAppContent(
         var pickerError by remember { mutableStateOf<String?>(null) }
         var pendingTrackingRemoval by remember { mutableStateOf<PendingTrackingMembershipRemoval?>(null) }
         val trackingListsUpdateFailedMessage = stringResource(Res.string.tracking_lists_update_failed)
-        val addonsUiState by remember {
-            AddonRepository.initialize()
-            AddonRepository.uiState
-        }.collectAsStateWithLifecycle()
-        val libraryUiState by remember {
-            LibraryRepository.ensureLoaded()
-            LibraryRepository.uiState
-        }.collectAsStateWithLifecycle()
+        val addonsUiState by AddonRepository.uiState.collectAsStateWithLifecycle()
+        val libraryUiState by LibraryRepository.uiState.collectAsStateWithLifecycle()
         val authState by AuthRepository.state.collectAsStateWithLifecycle()
         val openPosterActions: (PosterActionTarget) -> Unit = { target ->
             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -314,29 +339,17 @@ internal fun MainAppContent(
         }
         val profileState by ProfileRepository.state.collectAsStateWithLifecycle()
         val launchOverlayProfile = profileState.activeProfile ?: profileState.profiles.firstOrNull()
-    val playerSettingsUiState by remember {
-        PlayerSettingsRepository.ensureLoaded()
-        PlayerSettingsRepository.uiState
-    }.collectAsStateWithLifecycle()
+    val playerSettingsUiState by PlayerSettingsRepository.uiState.collectAsStateWithLifecycle()
     var visiblePlayerEntries by remember { mutableIntStateOf(0) }
     var streamLandscapeLoadingVisible by remember(currentRoute) { mutableStateOf(false) }
     if (currentRoute is PlayerRoute || visiblePlayerEntries > 0 || streamLandscapeLoadingVisible) {
         LockPlayerToLandscape()
         HidePlayerSystemBars()
     }
-    val p2pSettingsUiState by remember {
-        P2pSettingsRepository.ensureLoaded()
-        P2pSettingsRepository.uiState
-    }.collectAsStateWithLifecycle()
-    val watchedUiState by remember {
-        WatchedRepository.ensureLoaded()
-        WatchedRepository.uiState
-    }.collectAsStateWithLifecycle()
+    val p2pSettingsUiState by P2pSettingsRepository.uiState.collectAsStateWithLifecycle()
+    val watchedUiState by WatchedRepository.uiState.collectAsStateWithLifecycle()
     val fullyWatchedSeriesKeys by WatchedRepository.fullyWatchedSeriesKeys.collectAsStateWithLifecycle()
-    val downloadsUiState by remember {
-        DownloadsRepository.ensureLoaded()
-        DownloadsRepository.uiState
-    }.collectAsStateWithLifecycle()
+    val downloadsUiState by DownloadsRepository.uiState.collectAsStateWithLifecycle()
     val networkStatusUiState by remember {
         NetworkStatusRepository.uiState
     }.collectAsStateWithLifecycle()
@@ -383,16 +396,29 @@ internal fun MainAppContent(
     var networkToastBaselineReady by rememberSaveable { mutableStateOf(false) }
     var lastNetworkToastCondition by rememberSaveable { mutableStateOf(NetworkCondition.Unknown.name) }
     var watchSourceReconnectPending by remember { mutableStateOf(false) }
-    val homeCatalogRefreshKey = remember(addonsUiState.addons) {
-        buildAddonCatalogRefreshSignature(addonsUiState.addons)
+    val homeCatalogRefreshKey by produceState<List<String>?>(
+        initialValue = null,
+        key1 = addonsUiState.addons,
+    ) {
+        // Keep the previous key while recomputing: resetting to null restarted the
+        // refresh effect on every addon state tick and cancelled in-flight rows.
+        val addonsSnapshot = addonsUiState.addons
+        value = withContext(Dispatchers.Default) {
+            buildAddonCatalogRefreshSignature(addonsSnapshot)
+        }
     }
 
-    LaunchedEffect(appContentGeneration, homeCatalogRefreshKey) {
-        if (!ownsAppRuntime) return@LaunchedEffect
+    LaunchedEffect(
+        appContentGeneration,
+        homeCatalogRefreshKey,
+        profileState.activeProfile?.profileIndex,
+        profileSwitchLoading,
+    ) {
+        if (!ownsAppRuntime || profileSwitchLoading || homeCatalogRefreshKey == null) return@LaunchedEffect
         val enabledAddons = addonsUiState.addons.enabledAddons()
         if (enabledAddons.isWaitingForFirstEnabledManifest()) return@LaunchedEffect
-        HomeCatalogSettingsRepository.syncCatalogs(enabledAddons)
-        HomeRepository.refresh(enabledAddons)
+        val definitions = HomeCatalogSettingsRepository.syncCatalogs(enabledAddons)
+        HomeRepository.refresh(enabledAddons, definitions = definitions)
     }
 
     fun activateTab(tab: AppScreenTab) {
@@ -403,9 +429,51 @@ internal fun MainAppContent(
         }
     }
 
+    fun switchToProfile(profileIndex: Int) {
+        val profile = profileState.profiles.firstOrNull { it.profileIndex == profileIndex } ?: return
+        profileSwitchLoading = true
+        NativeTabBridge.publishTabBarVisible(false)
+        coroutineScope.launch {
+            var switched = false
+            try {
+                ProfileRepository.switchToProfile(profile.profileIndex)
+                switched = true
+            } finally {
+                // Keep the current screen mounted during the local profile transition.
+                // Mounting Home here can start a burst of catalog work on desktop while
+                // the profile repositories are loading.
+                activateTab(AppScreenTab.Home)
+                profileSwitchLoading = false
+            }
+            if (switched) {
+                // Release the UI as soon as local profile state is active. Catalog warming
+                // and cloud sync must not hold a black transition over Home for several seconds.
+                coroutineScope.launch {
+                    if (ProfileRepository.activeProfileId != profile.profileIndex) return@launch
+                    runCatching { ProfileRepository.awaitProfileActivation(profile.profileIndex) }
+                    if (ProfileRepository.activeProfileId != profile.profileIndex) return@launch
+                    runCatching { warmProfileBoundRepositories() }
+                    if (ProfileRepository.activeProfileId == profile.profileIndex) {
+                        runCatching {
+                            withContext(Dispatchers.Default) {
+                                SyncManager.pullAllForProfile(profile.profileIndex)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun handleRootTabClick(tab: AppScreenTab) {
         if (selectedTab != tab) {
             activateTab(tab)
+            if (tab == AppScreenTab.Search && (isDesktop || isTv)) {
+                // Search should be immediately usable on TV remotes as well as desktop.
+                // Without this request, focus stays on the previously selected tab and
+                // users must focus Search a second time before they can type.
+                searchFocusRequestCount++
+            }
             return
         }
 
@@ -417,6 +485,76 @@ internal fun MainAppContent(
             }
             AppScreenTab.Library -> libraryScrollToTopRequests.tryEmit(Unit)
             AppScreenTab.Settings -> settingsRootActionRequests.tryEmit(Unit)
+        }
+    }
+
+    val handleDesktopUiControlCommand by rememberUpdatedState<(DesktopUiControlCommand) -> Unit>({ command ->
+        when (command) {
+            is DesktopUiControlCommand.NavigateToTab -> {
+                if (currentRoute !is TabsRoute) {
+                    navController.navigate(TabsRoute) {
+                        launchSingleTop = true
+                        popUpTo<TabsRoute> { inclusive = false }
+                    }
+                }
+                handleRootTabClick(command.tab)
+            }
+            is DesktopUiControlCommand.NavigateToSettingsPage -> {
+                if (currentRoute !is TabsRoute) {
+                    navController.navigate(TabsRoute) {
+                        launchSingleTop = true
+                        popUpTo<TabsRoute> { inclusive = false }
+                    }
+                }
+                requestedSettingsPageName = command.pageName
+                activateTab(AppScreenTab.Settings)
+            }
+            is DesktopUiControlCommand.NavigateToDetail -> {
+                navController.navigate(DetailRoute(command.type, command.id, command.title))
+            }
+            DesktopUiControlCommand.NavigateToDownloads -> {
+                navController.navigate(DownloadsSettingsRoute(downloadsSettingsTitle))
+            }
+            is DesktopUiControlCommand.NavigateToPlayerDemo -> {
+                val playerLaunch = PlayerLaunch(
+                    profileId = ProfileRepository.activeProfileId,
+                    title = "Player UI Review",
+                    sourceUrl = command.sourceUrl,
+                    streamTitle = "Local player review clip",
+                    streamSubtitle = "Generated locally for UI review",
+                    providerName = "Morrow local review",
+                    contentType = "movie",
+                    parentMetaId = "morrow-ui-review-demo",
+                    parentMetaType = "movie",
+                )
+                val launchId = PlayerLaunchStore.put(playerLaunch)
+                navController.navigate(PlayerRoute(launchId = launchId, title = playerLaunch.title))
+            }
+            DesktopUiControlCommand.RemovePlayerDemoProgress -> {
+                listOf("morrow-ui-review-demo", "morrow-desktop-player-review").forEach { demoId ->
+                    WatchProgressRepository.removeProgress(contentId = demoId)
+                    WatchedRepository.unmarkWatched(id = demoId, type = "movie")
+                }
+            }
+            DesktopUiControlCommand.ShowProfileSelection -> onSwitchProfile()
+            is DesktopUiControlCommand.SelectProfile -> switchToProfile(command.profileIndex)
+            DesktopUiControlCommand.Back -> navController.popBackStack()
+        }
+    })
+    LaunchedEffect(desktopUiControlEnabled) {
+        if (desktopUiControlEnabled) {
+            DesktopUiControlBridgeState.setCommandCollectorAttached(true)
+            try {
+                DesktopUiControlBridgeState.commands.collect { command ->
+                    DesktopUiControlBridgeState.markCommandConsumed(command)
+                    handleDesktopUiControlCommand(command)
+                    DesktopUiControlBridgeState.markCommandDispatched(
+                        "tab=$selectedTab; route=$currentRoute; native=$useNativeNavigation; hasActivate=${onActivate != null}",
+                    )
+                }
+            } finally {
+                DesktopUiControlBridgeState.setCommandCollectorAttached(false)
+            }
         }
     }
 
@@ -493,8 +631,6 @@ internal fun MainAppContent(
         )
     }
 
-    var profileSwitchLoading by remember { mutableStateOf(false) }
-
     val rootContentReady = !ownsAppRuntime || (initialHomeReady && !profileSwitchLoading)
     val launchOverlayVisible = ownsAppRuntime && showLaunchOverlay && !rootContentReady
     val launchOverlayState = remember(ownsAppRuntime, showLaunchOverlay) {
@@ -503,6 +639,23 @@ internal fun MainAppContent(
         )
     }
     launchOverlayState.targetState = launchOverlayVisible
+
+    LaunchedEffect(
+        desktopUiControlEnabled,
+        initialHomeReady,
+        rootContentReady,
+        profileSwitchLoading,
+        profileState.activeProfile?.profileIndex,
+    ) {
+        if (desktopUiControlEnabled) {
+            DesktopUiControlBridgeState.publishReadiness(
+                homeReady = initialHomeReady,
+                contentReady = rootContentReady,
+                profileSwitchLoading = profileSwitchLoading,
+                activeProfileIndex = profileState.activeProfile?.profileIndex,
+            )
+        }
+    }
 
     LaunchedEffect(
         rootContentReady,
@@ -541,7 +694,9 @@ internal fun MainAppContent(
         if (!ownsAppRuntime) return@LaunchedEffect
         NetworkStatusRepository.ensureStarted()
         EpisodeReleaseNotificationsRepository.refreshAsync()
-        kotlinx.coroutines.delay(1_000)
+        // HomeScreen reports its first rendered frame. Keep a one-frame fallback for
+        // startup routes where Home is not mounted, instead of holding the overlay for 1s.
+        withFrameNanos { }
         initialHomeReady = true
     }
 
@@ -772,6 +927,9 @@ internal fun MainAppContent(
         profileState.activeProfile?.profileIndex,
         continueWatchingPreferencesUiState.showResumePromptOnLaunch,
     ) {
+        // Desktop already exposes Continue Watching in the home shelf. A floating
+        // resume card obscures that shelf and does not match the desktop browsing flow.
+        if (isDesktop) return@LaunchedEffect
         if (!ownsAppRuntime) return@LaunchedEffect
         if (!initialHomeReady || profileSwitchLoading) return@LaunchedEffect
         if (resumePromptItem != null) return@LaunchedEffect
@@ -1116,6 +1274,93 @@ internal fun MainAppContent(
                 )
             }
 
+        val onHomeHeroPlay: (MetaPreview) -> Unit = { preview ->
+            coroutineScope.launch {
+                val meta = MetaDetailsRepository.peek(preview.type, preview.id)
+                    ?: MetaDetailsRepository.fetch(preview.type, preview.id)
+                if (meta == null) {
+                    navController.navigate(DetailRoute(type = preview.type, id = preview.id, title = preview.name))
+                    return@launch
+                }
+
+                val hasEpisodes = meta.videos.any { it.season != null || it.episode != null }
+                if (hasEpisodes) {
+                    val progressState = WatchProgressRepository.uiState.value
+                    val watchedState = WatchedRepository.uiState.value
+                    val primaryAction = meta.seriesPrimaryAction(
+                        entries = progressState.entries,
+                        watchedItems = watchedState.items,
+                        todayIsoDate = CurrentDateProvider.todayIsoDate(),
+                        preferFurthestEpisode = ContinueWatchingPreferencesRepository.uiState.value.upNextFromFurthestEpisode,
+                        watchedKeys = watchedState.watchedKeys,
+                    )
+                    val episode = primaryAction?.let { action ->
+                        meta.videos.firstOrNull { video ->
+                            if (action.seasonNumber != null && action.episodeNumber != null) {
+                                video.season == action.seasonNumber && video.episode == action.episodeNumber
+                            } else {
+                                video.id == action.videoId
+                            }
+                        }
+                    } ?: meta.firstReleasedPlayableEpisode(CurrentDateProvider.todayIsoDate())
+
+                    if (episode == null) {
+                        navController.navigate(DetailRoute(type = preview.type, id = meta.id, title = meta.name))
+                        return@launch
+                    }
+
+                    val episodeProgress = progressState.progressForVideo(
+                        videoId = episode.id,
+                        parentMetaId = meta.id,
+                        seasonNumber = episode.season,
+                        episodeNumber = episode.episode,
+                    )?.takeUnless { it.isCompleted }
+                    launchPlaybackWithDownloadPreference(
+                        type = meta.type,
+                        videoId = episode.id,
+                        parentMetaId = meta.id,
+                        parentMetaType = meta.type,
+                        title = meta.name,
+                        logo = meta.logo,
+                        poster = meta.poster,
+                        background = meta.background,
+                        seasonNumber = episode.season,
+                        episodeNumber = episode.episode,
+                        episodeTitle = episode.title,
+                        episodeThumbnail = episode.thumbnail,
+                        pauseDescription = episode.overview,
+                        resumePositionMs = primaryAction?.resumePositionMs ?: episodeProgress?.lastPositionMs,
+                        resumeProgressFraction = null,
+                        manualSelection = false,
+                        startFromBeginning = false,
+                    )
+                } else {
+                    launchPlaybackWithDownloadPreference(
+                        type = meta.type,
+                        videoId = meta.id,
+                        parentMetaId = meta.id,
+                        parentMetaType = meta.type,
+                        title = meta.name,
+                        logo = meta.logo,
+                        poster = meta.poster,
+                        background = meta.background,
+                        seasonNumber = null,
+                        episodeNumber = null,
+                        episodeTitle = null,
+                        episodeThumbnail = null,
+                        pauseDescription = meta.description,
+                        resumePositionMs = WatchProgressRepository.progressForVideo(
+                            videoId = meta.id,
+                            parentMetaId = meta.id,
+                        )?.takeUnless { it.isCompleted }?.lastPositionMs,
+                        resumeProgressFraction = null,
+                        manualSelection = false,
+                        startFromBeginning = false,
+                    )
+                }
+            }
+        }
+
         val onPlayManually: ContentPlayAction =
             { type, videoId, parentMetaId, parentMetaType, title, logo, poster, background, seasonNumber, episodeNumber, episodeTitle, episodeThumbnail, pauseDescription, resumePositionMs ->
                 launchPlaybackWithDownloadPreference(
@@ -1194,7 +1439,15 @@ internal fun MainAppContent(
 
         fun canSelectContinueWatchingStreams(item: ContinueWatchingItem): Boolean =
             !item.isCloudLibraryContinueWatchingItem() &&
-                playbackAvailability.canStream(item.parentMetaType, item.videoId)
+                playbackAvailability.canStream(
+                    type = item.parentMetaType,
+                    videoId = item.videoId,
+                    animeIsSeries = if (item.parentMetaType.equals("anime", ignoreCase = true)) {
+                        item.seasonNumber != null || item.episodeNumber != null
+                    } else {
+                        null
+                    },
+                )
 
         val openContinueWatching: (ContinueWatchingItem, Boolean, Boolean) -> Unit = { item, manualSelection, startFromBeginning ->
             resumePromptItem = null
@@ -1344,6 +1597,23 @@ internal fun MainAppContent(
                         routeDisposalDecorator,
                     ),
                     sharedTransitionScope = this@SharedTransitionLayout,
+                    // The platform default on Android is a 700 ms crossfade on every page
+                    // change, which made navigation feel sluggish (worst on TV/low-end).
+                    // Keep a fade so it still feels smooth, but make it quick.
+                    transitionSpec = {
+                        if (isDesktop) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            fadeIn(animationSpec = tween(160)) togetherWith fadeOut(animationSpec = tween(110))
+                        }
+                    },
+                    popTransitionSpec = {
+                        if (isDesktop) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            fadeIn(animationSpec = tween(140)) togetherWith fadeOut(animationSpec = tween(100))
+                        }
+                    },
                     entryProvider = entryProvider<NavKey> {
                 entry<TabsRoute> {
                     MainTabsDestination(
@@ -1380,6 +1650,7 @@ internal fun MainAppContent(
                                         DetailRoute(type = meta.type, id = meta.id, title = meta.name),
                                     )
                                 },
+                                onHeroPlayClick = onHomeHeroPlay,
                                 onPosterLongClick = { meta ->
                                     openPosterActions(PosterActionTarget(preview = meta))
                                 },
@@ -1509,39 +1780,7 @@ internal fun MainAppContent(
                             }
                         },
                         onTabSelected = ::handleRootTabClick,
-                        onProfileSelected = { profile ->
-                            profileSwitchLoading = true
-                            NativeTabBridge.publishTabBarVisible(false)
-                            coroutineScope.launch {
-                                var switched = false
-                                try {
-                                    ProfileRepository.switchToProfile(profile.profileIndex)
-                                    switched = true
-                                } finally {
-                                    // Keep the current screen mounted during the local profile
-                                    // transition. Mounting Home here can start a burst of catalog
-                                    // work on desktop while the profile repositories are loading.
-                                    activateTab(AppScreenTab.Home)
-                                    profileSwitchLoading = false
-                                }
-                                if (switched) {
-                                    // Release the UI as soon as local profile state is active.
-                                    // Catalog warming and cloud sync must not hold a black
-                                    // transition over Home for several seconds.
-                                    coroutineScope.launch {
-                                        if (ProfileRepository.activeProfileId != profile.profileIndex) return@launch
-                                        runCatching { warmProfileBoundRepositories() }
-                                        if (ProfileRepository.activeProfileId == profile.profileIndex) {
-                                            runCatching {
-                                                withContext(Dispatchers.Default) {
-                                                    SyncManager.pullAllForProfile(profile.profileIndex)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
+                        onProfileSelected = { profile -> switchToProfile(profile.profileIndex) },
                         onAddProfileRequested = onSwitchProfile,
                     )
                 }
@@ -2116,7 +2355,7 @@ internal fun MainAppContent(
             }
 
             NuvioFloatingPrompt(
-                visible = resumePromptItem != null,
+                visible = !isDesktop && resumePromptItem != null,
                 imageUrl = resumePromptItem?.poster ?: resumePromptItem?.imageUrl,
                 title = resumePromptItem?.title.orEmpty(),
                 subtitle = resumePromptItem?.let { localizedContinueWatchingSubtitle(it) }.orEmpty(),

@@ -379,10 +379,26 @@ actual object LocalStreamProxy {
     private fun resolveRelativeUrl(baseUrl: String, rel: String): String {
         if (rel.startsWith("http://") || rel.startsWith("https://")) return rel
         return try {
-            URI(baseUrl).resolve(rel).toString()
+            inheritParentQuery(baseUrl, rel, URI(baseUrl).resolve(rel).toString())
         } catch (_: Throwable) {
             val baseDir = baseUrl.substringBeforeLast("/") + "/"
             baseDir + rel.removePrefix("/")
         }
+    }
+
+    /**
+     * Relative playlist/segment links without their own query inherit the parent
+     * playlist's query (signed-token hosts such as the S5V player 403 otherwise).
+     */
+    private fun inheritParentQuery(baseUrl: String, rel: String, resolved: String): String {
+        if (rel.contains('?') || rel.startsWith("http://", true) || rel.startsWith("https://", true)) return resolved
+        // "t.m3u8" only marks the parent as a playlist; segments must not inherit it.
+        val parentQuery = runCatching { URI(baseUrl).rawQuery }.getOrNull()
+            ?.split("&")
+            ?.filterNot { it.equals("t.m3u8", ignoreCase = true) }
+            ?.joinToString("&")
+            ?.takeIf { it.isNotBlank() } ?: return resolved
+        if (resolved.contains('?')) return resolved
+        return "$resolved?$parentQuery"
     }
 }

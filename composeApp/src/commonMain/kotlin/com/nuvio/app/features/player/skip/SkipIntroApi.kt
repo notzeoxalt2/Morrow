@@ -2,9 +2,14 @@ package com.nuvio.app.features.player.skip
 
 import com.nuvio.app.features.addons.httpGetText
 import com.nuvio.app.features.addons.httpPostJsonWithHeaders
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
 internal object SkipIntroApi {
+
+    private const val REQUEST_TIMEOUT_MS = 4_000L
+    private const val INTRODB_BASE_URL = "https://api.introdb.app"
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
@@ -15,17 +20,27 @@ internal object SkipIntroApi {
 
     suspend fun getIntroDbSegments(
         imdbId: String,
-        season: Int,
-        episode: Int,
+        season: Int? = null,
+        episode: Int? = null,
+        isMovie: Boolean = false,
     ): IntroDbSegmentsResponse? {
-        val baseUrl = IntroDbConfig.URL.trimEnd('/')
-        if (baseUrl.isBlank()) return null
-        val url = "$baseUrl/segments?imdb_id=$imdbId&season=$season&episode=$episode"
-        return try {
-            val text = httpGetText(url)
-            json.decodeFromString<IntroDbSegmentsResponse>(text)
-        } catch (_: Exception) {
-            null
+        val query = if (isMovie) {
+            "imdb_id=$imdbId&is_movie=true"
+        } else {
+            val seasonNumber = season?.takeIf { it > 0 } ?: return null
+            val episodeNumber = episode?.takeIf { it > 0 } ?: return null
+            "imdb_id=$imdbId&season=$seasonNumber&episode=$episodeNumber"
+        }
+        val url = "$INTRODB_BASE_URL/segments?$query"
+        return withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+            try {
+                val text = httpGetText(url, timeoutMillis = REQUEST_TIMEOUT_MS)
+                json.decodeFromString<IntroDbSegmentsResponse>(text)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 
@@ -33,56 +48,54 @@ internal object SkipIntroApi {
         apiKey: String,
         request: SubmitIntroRequest,
     ): Boolean {
-        val baseUrl = IntroDbConfig.URL.trimEnd('/')
-        if (baseUrl.isBlank() || apiKey.isBlank()) return false
-        val url = "$baseUrl/submit"
+        if (apiKey.isBlank()) return false
+        val url = "$INTRODB_BASE_URL/submit"
         val body = json.encodeToString(SubmitIntroRequest.serializer(), request)
         val headers = mapOf(
-            "Authorization" to "Bearer $apiKey",
+            "X-API-Key" to apiKey,
             "Content-Type" to "application/json"
         )
-        return try {
-            val response = com.nuvio.app.features.addons.httpRequestRaw(
-                method = "POST",
-                url = url,
-                headers = headers,
-                body = body
-            )
-            response.status == 200 || response.status == 201
-        } catch (_: Exception) {
-            false
-        }
+        return withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+            try {
+                val response = com.nuvio.app.features.addons.httpRequestRaw(
+                    method = "POST",
+                    url = url,
+                    headers = headers,
+                    body = body
+                )
+                response.status == 200 || response.status == 201
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                false
+            }
+        } ?: false
     }
 
     suspend fun verifyIntroDbApiKey(apiKey: String): Boolean {
-        val baseUrl = IntroDbConfig.URL.trimEnd('/')
-        if (baseUrl.isBlank() || apiKey.isBlank()) return false
-        val url = "$baseUrl/submit"
+        if (apiKey.isBlank()) return false
+        val url = "$INTRODB_BASE_URL/submit"
         val headers = mapOf(
-            "Authorization" to "Bearer $apiKey",
+            "X-API-Key" to apiKey,
             "Content-Type" to "application/json"
         )
-        return try {
-            val response = com.nuvio.app.features.addons.httpRequestRaw(
-                method = "POST",
-                url = url,
-                headers = headers,
-                body = "{}"
-            )
-            
-            // 400 means Auth passed but payload was empty/invalid -> Key is Valid
-            if (response.status == 400) return true
-            
-            // 200/201 would also mean valid (though unexpected with empty body)
-            if (response.status == 200 || response.status == 201) return true
-            
-            // Explicitly handle auth failures
-            if (response.status == 401 || response.status == 403) return false
-            
-            false
-        } catch (_: Exception) {
-            false
-        }
+        return withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+            try {
+                val response = com.nuvio.app.features.addons.httpRequestRaw(
+                    method = "POST",
+                    url = url,
+                    headers = headers,
+                    body = "{}"
+                )
+
+                // 400 means auth passed but the empty payload was rejected.
+                response.status == 400 || response.status == 200 || response.status == 201
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                false
+            }
+        } ?: false
     }
 
     // --- AniSkip ---
@@ -93,11 +106,15 @@ internal object SkipIntroApi {
     ): AniSkipResponse? {
         val types = "types=op&types=ed&types=recap&types=mixed-op&types=mixed-ed"
         val url = "${ANISKIP_BASE}skip-times/$malId/$episode?$types&episodeLength=0"
-        return try {
-            val text = httpGetText(url)
-            json.decodeFromString<AniSkipResponse>(text)
-        } catch (_: Exception) {
-            null
+        return withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+            try {
+                val text = httpGetText(url, timeoutMillis = REQUEST_TIMEOUT_MS)
+                json.decodeFromString<AniSkipResponse>(text)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 
@@ -114,11 +131,15 @@ internal object SkipIntroApi {
             "X-Client-ID" to clientId,
             "Content-Type" to "application/json",
         )
-        return try {
-            val text = httpPostJsonWithHeaders(ANIMESKIP_BASE + "graphql", body, headers)
-            json.decodeFromString<AnimeSkipGraphqlResponse>(text)
-        } catch (_: Exception) {
-            null
+        return withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
+            try {
+                val text = httpPostJsonWithHeaders(ANIMESKIP_BASE + "graphql", body, headers)
+                json.decodeFromString<AnimeSkipGraphqlResponse>(text)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 }

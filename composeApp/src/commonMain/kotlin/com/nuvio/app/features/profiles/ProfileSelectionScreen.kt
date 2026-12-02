@@ -3,6 +3,7 @@ package com.nuvio.app.features.profiles
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
@@ -50,9 +52,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -62,7 +68,6 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.geometry.Offset
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
-import coil3.size.Size
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,13 +75,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nuvio.app.isDesktop
+import com.nuvio.app.isLowEndDevice
+import com.nuvio.app.isTv
 import com.nuvio.app.core.ui.NuvioAsyncImage as AsyncImage
 import com.nuvio.app.core.ui.NuvioBackButton
 import com.nuvio.app.core.ui.NuvioToastHost
-import com.nuvio.app.features.membership.CosmeticEntitlement
-import com.nuvio.app.features.settings.MemberBrandWordmark
+import com.nuvio.app.core.ui.tvFocusOutline
+import com.nuvio.app.features.settings.AppBrandWordmark
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import nuvio.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -96,6 +105,14 @@ fun ProfileSelectionScreen(
     var pinDialogProfile by remember { mutableStateOf<NuvioProfile?>(null) }
     var isEditMode by remember { mutableStateOf(false) }
     var hoveredProfileIndex by remember { mutableStateOf<Int?>(null) }
+    val firstTvProfileFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(isTv, profileState.profiles, contentVisible, interactionEnabled) {
+        if (isTv && contentVisible && interactionEnabled && profileState.profiles.isNotEmpty()) {
+            withFrameNanos { }
+            firstTvProfileFocusRequester.requestFocus()
+        }
+    }
 
     val titleAlpha = remember { Animatable(0f) }
     val titleOffset = remember { Animatable(20f) }
@@ -115,7 +132,9 @@ fun ProfileSelectionScreen(
     }
 
     LaunchedEffect(Unit) {
-        AvatarRepository.refreshAvatars()
+        withContext(Dispatchers.Default) {
+            AvatarRepository.refreshAvatars()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -156,17 +175,40 @@ fun ProfileSelectionScreen(
             .fillMaxSize(),
     ) {
         val isTabletLayout = maxWidth >= 768.dp
-        Box(Modifier.fillMaxSize().background(Color.Black).drawWithCache {
-            val netflixBackground = Brush.radialGradient(
-                0.19f to Color(0xFF6F181D).copy(alpha = 0.8f),
-                0.60f to Color(0xFF380C0F).copy(alpha = 0.4f),
-                1f to Color.Transparent,
-                center = Offset(size.width * 0.5f, -size.height * 0.54f),
-                radius = size.width * 1.25f,
-            )
-            onDrawBehind { drawRect(netflixBackground) }
-        })
-        MemberBrandWordmark(height = 24.dp, modifier = Modifier.align(Alignment.TopStart).padding(start = 48.dp, top = 24.dp))
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(if (isDesktop || isTv) Color(0xFF141414) else Color.Black)
+                .then(
+                    if (false) {
+                        Modifier.drawWithCache {
+                            val background = Brush.radialGradient(
+                                0.19f to Color(0xFF6F181D).copy(alpha = 0.8f),
+                                0.60f to Color(0xFF380C0F).copy(alpha = 0.4f),
+                                1f to Color.Transparent,
+                                center = Offset(size.width * 0.5f, -size.height * 0.54f),
+                                radius = size.width * 1.25f,
+                            )
+                            onDrawBehind { drawRect(background) }
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+        )
+        AppBrandWordmark(
+            modifier = Modifier
+                .align(if (isDesktop || !isTv) Alignment.TopCenter else Alignment.TopStart)
+                .padding(
+                    start = when {
+                        isDesktop -> 0.dp
+                        isTv -> 72.dp
+                        else -> 0.dp
+                    },
+                    top = if (isDesktop) 202.dp else 24.dp,
+                )
+                .height(if (isDesktop) 40.dp else 24.dp),
+        )
 
         AnimatedVisibility(
             visible = contentVisible,
@@ -186,27 +228,44 @@ fun ProfileSelectionScreen(
                         },
                     )
                     .padding(horizontal = 24.dp),
-                verticalArrangement = if (isTabletLayout) Arrangement.Center else Arrangement.Top,
+                verticalArrangement = if (isTv) Arrangement.Center else Arrangement.Top,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Spacer(modifier = Modifier.height(if (isTabletLayout) 0.dp else 60.dp))
-
+                Spacer(
+                    modifier = Modifier.height(
+                        when {
+                            isDesktop -> 260.dp
+                            isTv -> 0.dp
+                            isTabletLayout -> 0.dp
+                            else -> 60.dp
+                        },
+                    ),
+                )
 
                 Text(
                     text = stringResource(Res.string.profile_who_is_watching),
                     style = MaterialTheme.typography.headlineLarge.copy(
-                        fontSize = if (isTabletLayout) 28.sp else 26.sp,
+                        fontSize = if (isDesktop) 42.sp else if (isTv) 30.sp else if (isTabletLayout) 28.sp else 26.sp,
                         letterSpacing = 0.sp,
                     ),
                     color = Color.White,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = if (isDesktop) FontWeight.Normal else FontWeight.Bold,
                     modifier = Modifier.graphicsLayer {
                         alpha = titleAlpha.value
                         translationY = titleOffset.value
                     },
                 )
 
-                Spacer(modifier = Modifier.height(if (isTabletLayout) 28.dp else 48.dp))
+                Spacer(
+                    modifier = Modifier.height(
+                        when {
+                            isDesktop -> 24.dp
+                            isTv -> 36.dp
+                            isTabletLayout -> 28.dp
+                            else -> 48.dp
+                        },
+                    ),
+                )
 
                 val profiles = profileState.profiles
                 val items = profiles.size + if (isEditMode && profiles.size < MAX_PROFILES) 1 else 0
@@ -220,7 +279,7 @@ fun ProfileSelectionScreen(
                             modifier = Modifier
                                 .horizontalScroll(rememberScrollState())
                                 .padding(horizontal = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isDesktop) 12.dp else 20.dp),
                         ) {
                             for (currentIndex in 0 until items) {
                                 if (currentIndex < profiles.size) {
@@ -230,6 +289,7 @@ fun ProfileSelectionScreen(
                                         isEditMode = isEditMode,
                                         animDelay = currentIndex * 40,
                                         enabled = interactionEnabled,
+                                        focusRequester = if (isTv && currentIndex == 0) firstTvProfileFocusRequester else null,
                                         onHoverChange = { isHovered -> updateHoveredProfile(profile, isHovered) },
                                         onClick = {
                                             onProfileClick(profile)
@@ -267,6 +327,7 @@ fun ProfileSelectionScreen(
                                                 isEditMode = isEditMode,
                                                 animDelay = currentIndex * 40,
                                                 enabled = interactionEnabled,
+                                                focusRequester = if (isTv && currentIndex == 0) firstTvProfileFocusRequester else null,
                                                 onHoverChange = { isHovered -> updateHoveredProfile(profile, isHovered) },
                                                 onClick = {
                                                     onProfileClick(profile)
@@ -280,10 +341,9 @@ fun ProfileSelectionScreen(
                                             )
                                         }
                                         index++
-                                    } else {
-                                        if (profiles.isNotEmpty()) {
-                                            Spacer(modifier = Modifier.width(150.dp))
-                                        }
+                                    } else if (items > 2) {
+                                        // Keep a lone last item in its column; a single profile stays centred.
+                                        Spacer(modifier = Modifier.width(150.dp))
                                     }
                                 }
                             }
@@ -291,7 +351,9 @@ fun ProfileSelectionScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(if (isTabletLayout) 28.dp else 48.dp))
+                Spacer(modifier = Modifier.height(if (isDesktop) 30.dp else if (isTabletLayout) 28.dp else 48.dp))
+
+                val manageButtonShape = RoundedCornerShape(2.dp)
 
                 Row(
                     modifier = Modifier.graphicsLayer { alpha = manageAlpha.value },
@@ -300,31 +362,32 @@ fun ProfileSelectionScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(
-                                if (isEditMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                                else Color.Transparent,
-                            )
+                            .clip(manageButtonShape)
+                            .background(if (isEditMode) Color.White else Color.Transparent)
                             .border(
                                 width = 1.dp,
-                                color = if (isEditMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                                shape = RoundedCornerShape(22.dp),
+                                color = if (isEditMode) Color.White else Color(0xFF808080),
+                                shape = manageButtonShape,
                             )
+                            .tvFocusOutline(22.dp, strokeWidth = 2.dp)
                             .clickable(enabled = interactionEnabled) { isEditMode = !isEditMode }
                             .padding(horizontal = 24.dp, vertical = 10.dp),
                     ) {
-                        Text(
-                            text = if (isEditMode) {
-                                stringResource(Res.string.action_done)
-                            } else {
-                                stringResource(Res.string.profile_manage_profiles)
-                            },
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (isEditMode) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (isEditMode) {
+                                    stringResource(Res.string.action_done)
+                                } else {
+                                    stringResource(Res.string.profile_manage_profiles)
+                                },
+                                style = MaterialTheme.typography.bodyLarge.copy(letterSpacing = 1.sp),
+                                color = if (isEditMode) Color.Black else Color(0xFF808080),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                 }
 
@@ -333,12 +396,31 @@ fun ProfileSelectionScreen(
         }
 
         if (onBack != null && interactionEnabled && contentVisible) {
-            NuvioBackButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 16.dp, top = statusBarTop + 8.dp),
-            )
+            if (isDesktop) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 8.dp, top = statusBarTop + 8.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(Res.string.action_back),
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            } else {
+                NuvioBackButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 16.dp, top = statusBarTop + 8.dp),
+                )
+            }
         }
 
         NuvioToastHost(modifier = Modifier.align(Alignment.TopCenter))
@@ -365,11 +447,17 @@ private fun ProfileAvatarCard(
     isEditMode: Boolean,
     animDelay: Int,
     enabled: Boolean,
+    focusRequester: FocusRequester? = null,
     onHoverChange: (Boolean) -> Unit,
     onClick: () -> Unit,
 ) {
-    val avatarSize = if (isDesktop) 108.dp else 96.dp
-    val avatarShape = RoundedCornerShape(12.dp)
+    val avatarSize = when {
+        isDesktop -> 120.dp
+        isTv -> 120.dp
+        else -> 108.dp
+    }
+    // Netflix uses near-square avatars on every platform.
+    val avatarShape = RoundedCornerShape(4.dp)
     val avatarColor = remember(profile.avatarColorHex) {
         parseHexColor(profile.avatarColorHex)
     }
@@ -380,23 +468,36 @@ private fun ProfileAvatarCard(
     val avatarImageUrl = remember(profile.avatarUrl, avatarItem) {
         profileAvatarImageUrl(profile, avatarItem)
     }
+    var avatarImageFailed by remember(avatarImageUrl) { mutableStateOf(false) }
+    val showAvatarImage = avatarImageUrl != null && !avatarImageFailed
 
     val animAlpha = remember { Animatable(0f) }
-    val animScale = remember { Animatable(0.85f) }
-    val animOffset = remember { Animatable(30f) }
+    val animScale = remember { Animatable(if (isDesktop || isTv) 0.94f else 0.85f) }
+    val animOffset = remember { Animatable(if (isDesktop || isTv) 12f else 30f) }
+    val entranceDurationMs = when {
+        isDesktop || isTv -> 220
+        isLowEndDevice -> 140
+        else -> 320
+    }
 
     LaunchedEffect(Unit) {
         delay(animDelay.toLong())
-        launch { animAlpha.animateTo(1f, tween(450, easing = FastOutSlowInEasing)) }
-        launch { animScale.animateTo(1f, tween(500, easing = FastOutSlowInEasing)) }
-        launch { animOffset.animateTo(0f, tween(500, easing = FastOutSlowInEasing)) }
+        launch { animAlpha.animateTo(1f, tween(entranceDurationMs, easing = FastOutSlowInEasing)) }
+        launch { animScale.animateTo(1f, tween(entranceDurationMs, easing = FastOutSlowInEasing)) }
+        launch { animOffset.animateTo(0f, tween(entranceDurationMs, easing = FastOutSlowInEasing)) }
     }
 
     val interactionSource = remember { MutableInteractionSource() }
+    var isFocused by remember { mutableStateOf(false) }
     val isPressed by interactionSource.collectIsPressedAsState()
     val isHovered by interactionSource.collectIsHoveredAsState()
     val currentOnHoverChange = rememberUpdatedState(onHoverChange)
     val pressScale = if (isPressed) 0.95f else 1f
+    val hoverScale by animateFloatAsState(
+        targetValue = if (isDesktop && isHovered) 1.06f else 1f,
+        animationSpec = tween(150, easing = FastOutSlowInEasing),
+        label = "profile-hover-scale",
+    )
 
     LaunchedEffect(isHovered, profile.profileIndex) {
         if (isDesktop) {
@@ -415,11 +516,11 @@ private fun ProfileAvatarCard(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(150.dp)
+            .width(if (isDesktop) 156.dp else if (isTv) 168.dp else 150.dp)
             .graphicsLayer {
                 alpha = animAlpha.value
-                scaleX = animScale.value * pressScale
-                scaleY = animScale.value * pressScale
+                scaleX = animScale.value * hoverScale * pressScale
+                scaleY = animScale.value * hoverScale * pressScale
                 translationY = animOffset.value
             }
             .clip(RoundedCornerShape(20.dp))
@@ -430,6 +531,8 @@ private fun ProfileAvatarCard(
                     Modifier
                 },
             )
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { isFocused = it.isFocused }
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -442,20 +545,15 @@ private fun ProfileAvatarCard(
             modifier = Modifier.size(avatarSize + 8.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (avatarImageUrl != null) {
-                val bgColor = avatarItem?.bgColor?.let { parseHexColor(it) } ?: avatarColor
-                Box(
-                    modifier = Modifier
-                        .size(avatarSize + 8.dp)
-                        .clip(avatarShape)
-                        .background(bgColor.copy(alpha = 0.2f)),
-                )
-            }
 
             Box(
                 modifier = Modifier
                     .size(avatarSize)
-                    .border(if (isHovered) 3.dp else 0.dp, if (isHovered) Color.White else Color.Transparent, avatarShape)
+                    .border(
+                        if (isFocused || isHovered) 3.dp else 0.dp,
+                        if (isFocused || isHovered) Color.White else Color.Transparent,
+                        avatarShape,
+                    )
                     .clip(avatarShape)
                     .background(
                         if (avatarItem != null) {
@@ -465,18 +563,21 @@ private fun ProfileAvatarCard(
                         },
                     )
                     .then(
-                        if (avatarImageUrl == null) Modifier.border(2.dp, avatarColor.copy(alpha = 0.4f), avatarShape)
+                        if (!showAvatarImage) Modifier.border(2.dp, avatarColor.copy(alpha = 0.4f), avatarShape)
                         else Modifier,
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                if (avatarImageUrl != null) {
+                if (showAvatarImage) {
                     AsyncImage(
-                        model = ImageRequest.Builder(LocalPlatformContext.current).data(avatarImageUrl).size(Size.ORIGINAL).build(),
+                        // Let AsyncImage request the measured card size; decoding the original
+                        // avatar asset adds avoidable work while the profile chooser enters.
+                        model = ImageRequest.Builder(LocalPlatformContext.current).data(avatarImageUrl).build(),
                         contentDescription = avatarItem?.displayName ?: profile.name,
                         modifier = Modifier.size(avatarSize).clip(avatarShape),
                         contentScale = ContentScale.Fit,
-                        filterQuality = FilterQuality.High,
+                        filterQuality = if (isLowEndDevice) FilterQuality.Low else FilterQuality.Medium,
+                        onError = { avatarImageFailed = true },
                     )
                 } else if (profile.name.isNotBlank()) {
                     Text(
@@ -496,20 +597,19 @@ private fun ProfileAvatarCard(
             }
 
             if (isEditMode) {
+                // Netflix edit mode: dimmed avatar with a pencil in the middle.
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .border(2.dp, MaterialTheme.colorScheme.background, CircleShape),
+                        .size(avatarSize)
+                        .clip(avatarShape)
+                        .background(Color.Black.copy(alpha = 0.55f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(16.dp),
+                        tint = Color.White,
+                        modifier = Modifier.size(34.dp),
                     )
                 }
             }
@@ -534,13 +634,15 @@ private fun ProfileAvatarCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(if (isDesktop) 8.dp else 12.dp))
 
         Text(
             text = profile.name.ifBlank {
                 stringResource(Res.string.profile_label_number, profile.profileIndex)
             },
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = if (isDesktop || isTv) 18.sp else 16.sp,
+            ),
             color = if (isHovered) Color.White else Color(0xFFB3B3B3),
             fontWeight = FontWeight.Normal,
             textAlign = TextAlign.Center,
@@ -557,31 +659,40 @@ private fun AddProfileCard(
     onClick: () -> Unit,
 ) {
     val animAlpha = remember { Animatable(0f) }
-    val animScale = remember { Animatable(0.85f) }
-    val animOffset = remember { Animatable(30f) }
+    val animScale = remember { Animatable(if (isDesktop || isTv) 0.94f else 0.85f) }
+    val animOffset = remember { Animatable(if (isDesktop || isTv) 12f else 30f) }
+    val entranceDurationMs = if (isDesktop || isTv) 220 else 500
 
     LaunchedEffect(Unit) {
         delay(animDelay.toLong() + 150)
-        launch { animAlpha.animateTo(1f, tween(450, easing = FastOutSlowInEasing)) }
-        launch { animScale.animateTo(1f, tween(500, easing = FastOutSlowInEasing)) }
-        launch { animOffset.animateTo(0f, tween(500, easing = FastOutSlowInEasing)) }
+        launch { animAlpha.animateTo(1f, tween(entranceDurationMs, easing = FastOutSlowInEasing)) }
+        launch { animScale.animateTo(1f, tween(entranceDurationMs, easing = FastOutSlowInEasing)) }
+        launch { animOffset.animateTo(0f, tween(entranceDurationMs, easing = FastOutSlowInEasing)) }
     }
 
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale = if (isPressed) 0.95f else 1f
+    val isHovered by interactionSource.collectIsHoveredAsState()
+    val hoverScale by animateFloatAsState(
+        targetValue = if (isDesktop && isHovered) 1.06f else 1f,
+        animationSpec = tween(150, easing = FastOutSlowInEasing),
+        label = "add-profile-hover-scale",
+    )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(150.dp)
+            .width(if (isDesktop) 184.dp else if (isTv) 168.dp else 150.dp)
             .graphicsLayer {
                 alpha = animAlpha.value
-                scaleX = animScale.value * pressScale
-                scaleY = animScale.value * pressScale
+                scaleX = animScale.value * hoverScale * pressScale
+                scaleY = animScale.value * hoverScale * pressScale
                 translationY = animOffset.value
             }
             .clip(RoundedCornerShape(20.dp))
+            .tvFocusOutline(20.dp, strokeWidth = 4.dp)
+            .then(if (isDesktop) Modifier.hoverable(interactionSource) else Modifier)
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -591,18 +702,18 @@ private fun AddProfileCard(
             .padding(8.dp),
     ) {
         Box(
-            modifier = Modifier.size(110.dp),
+            modifier = Modifier.size(if (isDesktop) 160.dp else if (isTv) 120.dp else 110.dp),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
-                    .size(100.dp)
-                    .clip(CircleShape)
+                    .size(if (isDesktop) 152.dp else if (isTv) 108.dp else 100.dp)
+                    .clip(if (isDesktop || isTv) RoundedCornerShape(12.dp) else CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .border(
                         2.dp,
                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f),
-                        CircleShape,
+                        if (isDesktop || isTv) RoundedCornerShape(12.dp) else CircleShape,
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -610,7 +721,7 @@ private fun AddProfileCard(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(if (isDesktop || isTv) 56.dp else 40.dp),
                 )
             }
         }
@@ -619,7 +730,9 @@ private fun AddProfileCard(
 
         Text(
             text = stringResource(Res.string.compose_profile_add_profile),
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = if (isDesktop || isTv) 18.sp else 16.sp,
+            ),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,

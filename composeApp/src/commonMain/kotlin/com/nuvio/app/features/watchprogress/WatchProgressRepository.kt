@@ -1425,17 +1425,29 @@ object WatchProgressRepository {
         )
     }
 
+    /** Serial background writer: encoding every entry and writing the file used to run on the UI thread after each seek. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val persistScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1)) }
+
     private fun persist() {
-        WatchProgressStorage.savePayload(
-            currentProfileId,
-            WatchProgressCodec.encodePayload(
-                entries = localEntriesSnapshot(),
-                lastSuccessfulPushEpochMs = lastSuccessfulPushEpochMs,
-                deltaCursorEventId = deltaCursorEventId,
-                deltaInitialized = deltaInitialized,
-                dirtyProgressKeys = dirtyProgressKeysSnapshot(),
-            ),
-        )
+        val profileId = currentProfileId
+        val entries = localEntriesSnapshot()
+        val lastPush = lastSuccessfulPushEpochMs
+        val cursor = deltaCursorEventId
+        val initialized = deltaInitialized
+        val dirtyKeys = dirtyProgressKeysSnapshot()
+        persistScope.launch {
+            WatchProgressStorage.savePayload(
+                profileId,
+                WatchProgressCodec.encodePayload(
+                    entries = entries,
+                    lastSuccessfulPushEpochMs = lastPush,
+                    deltaCursorEventId = cursor,
+                    deltaInitialized = initialized,
+                    dirtyProgressKeys = dirtyKeys,
+                ),
+            )
+        }
     }
 
     private fun recordSuccessfulPush(

@@ -32,4 +32,18 @@ class TmdbImageUrlsTest {
     fun `null image url remains null`() {
         assertNull(originalTmdbImageUrl(null))
     }
+
+    @Test
+    fun `mobile backdrop uses phone sized tmdb image`() {
+        assertEquals(
+            "https://image.tmdb.org/t/p/w780/backdrop.jpg?language=en",
+            mobileTmdbBackdropUrl("https://image.tmdb.org/t/p/w1280/backdrop.jpg?language=en"),
+        )
+    }
+
+    @Test
+    fun `mobile backdrop leaves other image hosts alone`() {
+        val imageUrl = "https://images.example/backdrop.jpg"
+        assertEquals(imageUrl, mobileTmdbBackdropUrl(imageUrl))
+    }
 }

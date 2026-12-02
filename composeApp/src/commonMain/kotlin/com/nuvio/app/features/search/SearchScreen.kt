@@ -2,6 +2,11 @@ package com.nuvio.app.features.search
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,8 +17,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -31,12 +38,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -52,6 +71,8 @@ import com.nuvio.app.core.ui.nuvioConsumePointerEvents
 import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
 import com.nuvio.app.core.ui.withDuplicateSafeLazyKeys
 import com.nuvio.app.core.ui.ScreenActivityEffect
+import com.nuvio.app.core.ui.tvFocusOutline
+import com.nuvio.app.core.ui.LocalScreenActive
 import com.nuvio.app.features.addons.AddonRepository
 import com.nuvio.app.features.addons.firstEnabledManifestError
 import com.nuvio.app.features.addons.hasPendingEnabledManifests
@@ -65,6 +86,7 @@ import com.nuvio.app.features.home.components.HomeSkeletonRow
 import com.nuvio.app.core.ui.posterGridColumnCountForCatalogWidth
 import com.nuvio.app.features.home.components.posterGridColumnCountForWidth
 import com.nuvio.app.isDesktop
+import com.nuvio.app.isTv
 import com.nuvio.app.features.watched.WatchedRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -101,19 +123,39 @@ fun SearchScreen(
     scrollToTopRequests: Flow<Unit> = emptyFlow(),
 ) {
     val focusRequester = remember { FocusRequester() }
-    var isSearchFocused by remember { mutableStateOf(false) }
+    val recentSearchFocusRequester = remember { FocusRequester() }
+    val firstSearchResultFocusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val screenActive = LocalScreenActive.current
+    var handledSearchFocusRequestCount by rememberSaveable { mutableStateOf(0) }
+    var keepSearchFieldUnfocusedOnReturn by rememberSaveable { mutableStateOf(false) }
+    var searchFieldTapRequests by remember { mutableStateOf(0) }
 
     ScreenActivityEffect(listState) { screenActive ->
         if (!screenActive) {
-            isSearchFocused = false
             listState.stopScroll()
         }
     }
 
     ScreenActivityEffect(searchFocusRequestCount) { screenActive ->
-        if (screenActive && searchFocusRequestCount > 0) {
+        if (searchFocusRequestCount == 0) {
+            handledSearchFocusRequestCount = 0
+        } else if (screenActive && searchFocusRequestCount != handledSearchFocusRequestCount) {
+            handledSearchFocusRequestCount = searchFocusRequestCount
+            // Tab activation can compose the retained Search pane in the same frame as
+            // the request. Wait until its text field has been placed before focusing it.
+            withFrameNanos { }
             focusRequester.requestFocus()
         }
+    }
+
+    LaunchedEffect(searchFieldTapRequests) {
+        if (searchFieldTapRequests == 0) return@LaunchedEffect
+        withFrameNanos { }
+        focusRequester.requestFocus()
+        withFrameNanos { }
+        keyboardController?.show()
     }
 
     LaunchedEffect(Unit) {
@@ -135,11 +177,41 @@ fun SearchScreen(
     val networkStatusUiState by NetworkStatusRepository.uiState.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     var lastRequestedQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    var focusFirstResultForQuery by remember { mutableStateOf<String?>(null) }
+    var searchFieldWasFocused by remember { mutableStateOf(false) }
+    var moveFocusToRecentSearch by remember { mutableStateOf(false) }
     var observedOfflineState by remember { mutableStateOf(false) }
     val discoverInFocus by remember(query, listState) {
         derivedStateOf {
             query.isBlank() && listState.firstVisibleItemIndex > 0
         }
+    }
+
+    LaunchedEffect(moveFocusToRecentSearch, screenActive, recentSearches.isNotEmpty()) {
+        if (!moveFocusToRecentSearch) return@LaunchedEffect
+        if (screenActive && isTv && query.isBlank() && recentSearches.isNotEmpty()) {
+            // The Android TV IME consumes DPAD while open and clears Compose focus
+            // when Back dismisses it. Restore focus to the first recent item so the
+            // rest of the search screen remains reachable with the remote.
+            withFrameNanos { }
+            recentSearchFocusRequester.requestFocus()
+        }
+        moveFocusToRecentSearch = false
+    }
+
+    LaunchedEffect(focusFirstResultForQuery, screenActive, query, lastRequestedQuery, uiState) {
+        val pendingQuery = focusFirstResultForQuery ?: return@LaunchedEffect
+        if (!screenActive || !isTv || query.trim() != pendingQuery) return@LaunchedEffect
+        if (lastRequestedQuery != pendingQuery || uiState.isLoading) return@LaunchedEffect
+
+        if (uiState.sections.isNotEmpty()) {
+            // Recent-search rows are outside the results shelf. Wait until the first
+            // result card is composed, then put TV focus there instead of letting it
+            // fall back to the app's top navigation.
+            withFrameNanos { }
+            firstSearchResultFocusRequester.requestFocus()
+        }
+        focusFirstResultForQuery = null
     }
 
     ScreenActivityEffect(scrollToTopRequests) { screenActive ->
@@ -285,8 +357,57 @@ fun SearchScreen(
                             onValueChange = { query = it },
                             placeholder = stringResource(Res.string.compose_search_placeholder),
                             modifier = Modifier
+                                .pointerInput(isTv) {
+                                    if (isTv) {
+                                        awaitEachGesture {
+                                            awaitFirstDown(pass = PointerEventPass.Initial)
+                                            if (keepSearchFieldUnfocusedOnReturn) {
+                                                keepSearchFieldUnfocusedOnReturn = false
+                                                searchFieldTapRequests++
+                                            }
+                                        }
+                                    }
+                                }
+                                .focusProperties { canFocus = !keepSearchFieldUnfocusedOnReturn }
                                 .focusRequester(focusRequester)
-                                .onFocusChanged { isSearchFocused = it.isFocused },
+                                .onFocusChanged { state ->
+                                    if (state.isFocused) {
+                                        searchFieldWasFocused = true
+                                    } else if (
+                                        searchFieldWasFocused &&
+                                        isTv &&
+                                        screenActive &&
+                                        query.isBlank() &&
+                                        recentSearches.isNotEmpty()
+                                    ) {
+                                        searchFieldWasFocused = false
+                                        moveFocusToRecentSearch = true
+                                    }
+                                }
+                                .onPreviewKeyEvent { event ->
+                                    if (
+                                        isTv &&
+                                        event.type == KeyEventType.KeyDown &&
+                                        event.key == Key.DirectionDown
+                                    ) {
+                                        // Let a TV remote leave the text field for the
+                                        // recent searches or result shelf instead of
+                                        // sending DPAD_DOWN back to the on-screen keyboard.
+                                        if (query.isBlank() && recentSearches.isNotEmpty()) {
+                                            recentSearchFocusRequester.requestFocus()
+                                        } else if (query.isNotBlank() && uiState.sections.isNotEmpty()) {
+                                            // Search shelves retain their last-focused poster. For a
+                                            // new query, make Down land on the first ranked result
+                                            // so a stale focus position cannot open a later cut or
+                                            // special edition by accident.
+                                            firstSearchResultFocusRequester.requestFocus()
+                                        } else {
+                                            focusManager.moveFocus(FocusDirection.Down)
+                                        }
+                                    } else {
+                                        false
+                                    }
+                                },
                             trailingContent = if (query.isNotBlank()) {
                                 {
                                     IconButton(onClick = { query = "" }) {
@@ -308,12 +429,16 @@ fun SearchScreen(
         }
 
         if (query.isBlank()) {
-            if (isSearchFocused && recentSearches.isNotEmpty()) {
+            if (recentSearches.isNotEmpty()) {
                 item(key = "recent_searches") {
                     SearchRecentSection(
                         recentSearches = recentSearches,
-                        onSearchPress = { recentQuery -> query = recentQuery },
+                        onSearchPress = { recentQuery ->
+                            focusFirstResultForQuery = recentQuery.trim()
+                            query = recentQuery
+                        },
                         onRemoveSearch = SearchHistoryRepository::removeSearch,
+                        firstRowFocusRequester = recentSearchFocusRequester,
                     )
                 }
             }
@@ -387,17 +512,33 @@ fun SearchScreen(
                     }
 
                     else -> {
-                        items(
+                        itemsIndexed(
                             items = uiState.sections.withDuplicateSafeLazyKeys { section -> section.key },
-                            key = { section -> section.lazyKey },
-                        ) { keyedSection ->
+                            key = { _, section -> section.lazyKey },
+                        ) { sectionIndex, keyedSection ->
                             val section = keyedSection.value
                             HomeCatalogRowSection(
                                 section = section,
                                 modifier = Modifier.padding(bottom = 12.dp),
+                                firstItemFocusRequester = firstSearchResultFocusRequester.takeIf {
+                                    sectionIndex == 0 && isTv
+                                },
                                 watchedKeys = watchedUiState.watchedKeys,
                                 fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
-                                onPosterClick = onPosterClick,
+                                onPosterClick = { meta ->
+                                    if (isTv && query.isNotBlank()) {
+                                        keepSearchFieldUnfocusedOnReturn = true
+                                        focusManager.clearFocus(force = true)
+                                        // Detail routes can be layered over the retained Search tab,
+                                        // so the tab lifecycle does not always report a suspend/resume.
+                                        // Move TV focus to a stable result target before navigation;
+                                        // otherwise Compose restores the previously focused text field
+                                        // when the detail route is popped and Android reopens the IME.
+                                        firstSearchResultFocusRequester.requestFocus()
+                                        keyboardController?.hide()
+                                    }
+                                    onPosterClick?.invoke(meta)
+                                },
                                 onPosterLongClick = onPosterLongClick,
                             )
                         }
@@ -474,10 +615,11 @@ private fun SearchEmptyStateCard(
 }
 
 @Composable
-private fun SearchRecentSection(
+internal fun SearchRecentSection(
     recentSearches: List<String>,
     onSearchPress: (String) -> Unit,
     onRemoveSearch: (String) -> Unit,
+    firstRowFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -492,11 +634,12 @@ private fun SearchRecentSection(
             color = MaterialTheme.colorScheme.onBackground,
         )
         Spacer(modifier = Modifier.height(4.dp))
-        recentSearches.forEach { recentQuery ->
+        recentSearches.forEachIndexed { index, recentQuery ->
             SearchRecentRow(
                 query = recentQuery,
                 onSearchPress = { onSearchPress(recentQuery) },
                 onRemovePress = { onRemoveSearch(recentQuery) },
+                focusRequester = if (index == 0) firstRowFocusRequester else null,
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
@@ -509,14 +652,30 @@ private fun SearchRecentRow(
     onSearchPress: () -> Unit,
     onRemovePress: () -> Unit,
     modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isHovered by interactionSource.collectIsHoveredAsState()
+
     Row(
         modifier = modifier
+            .then(focusRequester?.let(Modifier::focusRequester) ?: Modifier)
+            .tvFocusOutline(16.dp)
             .fillMaxWidth()
-            .clickable(onClick = onSearchPress)
+            .defaultMinSize(minHeight = if (isDesktop) 56.dp else Dp.Unspecified)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onSearchPress,
+            )
+            .hoverable(interactionSource)
             .padding(vertical = 2.dp)
             .background(
-                color = MaterialTheme.colorScheme.background,
+                color = if (isDesktop && isHovered) {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.background
+                },
                 shape = RoundedCornerShape(16.dp),
             )
             .padding(start = 2.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),

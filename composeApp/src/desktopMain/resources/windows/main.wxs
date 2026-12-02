@@ -35,7 +35,7 @@
     <MajorUpgrade
       Schedule="afterInstallInitialize"
       AllowSameVersionUpgrades="yes"
-      AllowDowngrades="yes" />
+      DowngradeErrorMessage="!(loc.DowngradeErrorMessage)" />
 
     <Binary Id="JpCaDll" SourceFile="wixhelper.dll"/>
 

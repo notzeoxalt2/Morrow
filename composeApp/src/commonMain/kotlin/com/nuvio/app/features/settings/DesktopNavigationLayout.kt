@@ -13,7 +13,9 @@ enum class DesktopNavigationLayout(
     ;
 
     companion object {
-        val Default = Sidebar
+        // A horizontal top bar matches the desktop streaming layout used by Morrow.
+        // Sidebar remains an explicit appearance preference for users who want it.
+        val Default = TopBar
 
         fun fromName(name: String?): DesktopNavigationLayout =
             entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: Default

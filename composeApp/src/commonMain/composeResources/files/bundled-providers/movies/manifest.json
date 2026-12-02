@@ -1,0 +1,1221 @@
+{
+  "name": "Morrow Movies & TV",
+  "version": "1.18.1",
+  "description": "Morrow movie and TV adapters. Exact title/season/episode and native playback findings are listed in PROVIDER_STATUS.md.",
+  "scrapers": [
+    {
+      "id": "4khdhub",
+      "name": "4KHDHub",
+      "description": "4KHDHub direct links",
+      "version": "1.7.0",
+      "author": "Nuvio Team",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/4khdhub.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mkv",
+        "mp4",
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/DZpW6Xfb/4khdhub.png",
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "vegamovies",
+      "name": "VegaMovies",
+      "description": "VegaMovies streaming with high-quality direct links",
+      "version": "1.6.3",
+      "author": "piratezoro9",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/vegamovies.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mp4",
+        "mkv"
+      ],
+      "logo": "https://i.postimg.cc/TwYK26jn/vegamovies.png",
+      "contentLanguage": [
+        "en",
+        "hi"
+      ]
+    },
+    {
+      "id": "moviebox",
+      "name": "MovieBox",
+      "description": "MovieBox streaming with multiple language support (DASH + MP4)",
+      "version": "1.6.15",
+      "author": "Nuvio Team",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/moviebox.js",
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "mp4",
+        "mpd"
+      ],
+      "logo": "https://i.postimg.cc/TPwkfqHh/moviebox.png",
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te"
+      ]
+    },
+    {
+      "id": "vidlink",
+      "name": "VidLink",
+      "description": "Vidlink streaming with encrypted TMDB ID support for movies and TV shows",
+      "version": "1.6.3",
+      "author": "Nuvio Team",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/vidlink.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mp4",
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/RZRHQd75/vidlink.png",
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "dahmermovies",
+      "name": "Dahmermovies",
+      "description": "1080p Movies from Dahmermovies",
+      "version": "1.6.4",
+      "author": "Nuvio Team",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/dahmermovies.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mp4",
+        "mkv",
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/hGt3dV6Z/dhamermovies.png",
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "moviesdrive",
+      "name": "MoviesDrive",
+      "description": "MoviesDrive - Movies and TV shows with multiple streaming servers",
+      "version": "1.6.3",
+      "author": "PirateZoro9",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/moviesdrive.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mp4",
+        "mkv",
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/bwDbhq9q/moviesdrive.png",
+      "contentLanguage": [
+        "en",
+        "hi"
+      ]
+    },
+    {
+      "id": "movies4u",
+      "name": "Movies4u",
+      "description": "Hollywood, Bollywood movies including web series, & Hindi dubbed movies in HD quality",
+      "version": "1.6.3",
+      "author": "Nuvio Team",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/movies4u.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mp4",
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/J0QG1QhQ/movies4u.jpg",
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta"
+      ]
+    },
+    {
+      "id": "movieshunt",
+      "name": "≡ƒÄ¼ MoviesHunt",
+      "description": "Hollywood & Bollywood Movies in Multi Language",
+      "version": "1.6.3",
+      "author": "piratezoro9",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/movieshunt.js",
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/3Rc34LJj/movieshunt.png",
+      "contentLanguage": [
+        "hi",
+        "en"
+      ]
+    },
+    {
+      "id": "allmovieland",
+      "name": "AllMovieLand",
+      "description": "AllMovieLand streaming provider with multi-language support",
+      "version": "1.6.3",
+      "author": "Nuvio Team",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/allmovieland.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/hhWqkVQs/allmovieland.png",
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te"
+      ]
+    },
+    {
+      "id": "kisskh",
+      "name": "≡ƒÆï Kisskh",
+      "description": "Streams Korean dramas and movies from kisskh",
+      "version": "1.7.2",
+      "author": "Michat88",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/kisskh.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mp4",
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/2yLnTzPP/kisskh.jpg",
+      "contentLanguage": [
+        "ko",
+        "ch",
+        "ja",
+        "th"
+      ]
+    },
+    {
+      "id": "castle",
+      "name": "Castle",
+      "description": "Castle with exact title/year selection and season-safe episode matching.",
+      "version": "1.6.6",
+      "author": "Nuvio Team",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/castle.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mp4",
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/0NvGzFyK/castle.png",
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "einthusan",
+      "name": "Einthustan",
+      "description": "1080p Movies in Multi-Lang",
+      "version": "1.6.3",
+      "author": "Γ£«Γÿå[D3ADLY]ΓÿåΓ£«",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/einthusan.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mp4",
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/QCFYLyRR/einthusan.png",
+      "contentLanguage": [
+        "hi",
+        "ta",
+        "te",
+        "ba"
+      ]
+    },
+    {
+      "id": "fibwatch",
+      "name": "FibWatch",
+      "description": "Watch Movies, Series, Anime in English & Hindi",
+      "version": "1.6.3",
+      "author": "Nuvio Team",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/fibwatch.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mkv",
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/sfLR6dMm/fibwatch.png",
+      "contentLanguage": [
+        "en",
+        "hi"
+      ]
+    },
+    {
+      "id": "movieblast",
+      "name": "MovieBlast",
+      "description": "MovieBlast - Hindi, Tamil, Telugu & English Movies/Series with multi-quality streams",
+      "version": "1.6.2",
+      "author": "Nuvio Team",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/movieblast.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mp4",
+        "mkv",
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/qqkLSyhN/movieblast.png",
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te"
+      ]
+    },
+    {
+      "id": "movix",
+      "name": "Movix VF",
+      "description": "Movies and TV series in English & French (dubbed/subtitled)",
+      "version": "1.6.2",
+      "author": "wooodyhood",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/movix.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mp4",
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/XYrPQm87/movix.png",
+      "contentLanguage": [
+        "en",
+        "fr"
+      ]
+    },
+    {
+      "id": "netmirror",
+      "name": "NetMirror",
+      "description": "NetMirror (Netflix/Prime/Hotstar). Full streams need your own NetMirror login in this provider's settings; without it only previews exist and nothing is listed. An optional NetMirror TV Usertoken (from your own OTP unlock in the NetMirror TV app) can be set instead.",
+      "version": "1.6.9",
+      "author": "Dustincos",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/netmirror.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mp4",
+        "m3u8",
+        "mkv"
+      ],
+      "logo": "https://i.postimg.cc/L64M3bYV/netmirror.png",
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te"
+      ]
+    },
+    {
+      "id": "purstream",
+      "name": "Purstream",
+      "description": "Films and series in French (VF) / subtitled French (VOSTFR) / multi-language (MULTI) from purstream.art.",
+      "version": "1.6.4",
+      "author": "wooodyhood",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/purstream.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mp4",
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/7L5shxmC/purstream.png",
+      "contentLanguage": [
+        "en",
+        "fr"
+      ]
+    },
+    {
+      "id": "onlykdrama",
+      "name": "≡ƒ½░ OnlyKDrama",
+      "description": "Asian Drama",
+      "version": "1.6.3",
+      "author": "Moiz Ahmed + Codex",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/onlykdrama.js",
+      "enabled": true,
+      "hasSettings": true,
+      "formats": [
+        "mp4",
+        "mkv",
+        "m3u8"
+      ],
+      "logo": "https://i.postimg.cc/dtX84Gqc/onlykdrama.jpg",
+      "contentLanguage": [
+        "ko"
+      ]
+    },
+    {
+      "id": "dramachi",
+      "name": "DramaChi",
+      "description": "Asian drama episodes with exact season/episode matching and available language rips.",
+      "version": "1.0.1",
+      "author": "Morrow adaptation of MovieBox-TUI API flow",
+      "supportedTypes": [
+        "tv"
+      ],
+      "filename": "providers/dramachi.js",
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "hi",
+        "en",
+        "ko",
+        "und"
+      ]
+    },
+    {
+      "id": "cinemabz",
+      "name": "CinemaBZ",
+      "author": "Morrow Team",
+      "filename": "providers/cinemabz.js",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "enabled": true,
+      "hasSettings": false,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "en",
+        "und"
+      ],
+      "version": "1.0.2",
+      "description": "Actual CinemaBZ public servers; exact TMDB movie/season/episode queries. Selected Reacher S1E1/S2E1 and Fight Club decoded through Morrow.",
+      "logo": "https://cinema.army/favicon.ico"
+    },
+    {
+      "id": "streamingunity",
+      "name": "StreamingUnity",
+      "description": "StreamingUnity / VixCloud HLS with Italian + original audio and subtitles",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/streamingunity.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "it",
+        "en"
+      ]
+    },
+    {
+      "id": "yupflix",
+      "name": "Yupflix",
+      "description": "Yupflix direct files (VegaMovies + Bollywood library via FSL/10Gbps/G-Direct/Pixeldrain)",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/yupflix.js",
+      "enabled": true,
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "hi",
+        "en"
+      ]
+    },
+    {
+      "id": "rivo",
+      "name": "Rivo",
+      "description": "rivo.st direct player (f.rivo.st): Oracle/Phoenix/Kraken/Titan HLS servers, up to 4K, OpenSubtitles",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/rivo.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "bingr",
+      "name": "Bingr",
+      "description": "bingr.st via its vidly.pro player: Edge/Prism/Nimbus/Comet/Citadel/Ember HLS servers, multi-audio (EN/HI/TA/FR/RU...)",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/bingr.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta"
+      ]
+    },
+    {
+      "id": "movy",
+      "name": "Movy",
+      "description": "movy.sx / Vidy: Miami/Boise 4K, Oakland, Phoenix, Vegas, Nashville + German/French/Spanish servers",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/movy.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mpd"
+      ],
+      "contentLanguage": [
+        "en",
+        "de",
+        "fr",
+        "es"
+      ]
+    },
+    {
+      "id": "bollyflix",
+      "name": "BollyFlix",
+      "description": "BollyFlix — GDFlix instant links for Bollywood movies and Hindi web series (links expire ~1 min after listing)",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/bollyflix.js",
+      "enabled": true,
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "hi"
+      ]
+    },
+    {
+      "id": "hdhub4u-v2",
+      "name": "HDHub4u",
+      "description": "HDHub4u — HubCloud/HubCDN links (IMDb-matched) for Bollywood, Hindi-dubbed movies and series",
+      "version": "1.0.1",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/hdhub4u-v2.js",
+      "enabled": true,
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "hi"
+      ]
+    },
+    {
+      "id": "moviesmod-v2",
+      "name": "MoviesMod",
+      "description": "MoviesMod — DriveSeed instant links for Hindi-dubbed movies and series (links expire ~1 min after listing)",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/moviesmod-v2.js",
+      "enabled": true,
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "hi",
+        "en"
+      ]
+    },
+    {
+      "id": "worldfree4u",
+      "name": "WorldFree4u",
+      "description": "WorldFree4u — HubCloud/pixeldrain links for Bollywood and Hindi-dubbed movies",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie"
+      ],
+      "filename": "providers/worldfree4u.js",
+      "enabled": true,
+      "formats": [
+        "mkv",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "hi"
+      ]
+    },
+    {
+      "id": "desicinemas",
+      "name": "DesiCinemas",
+      "description": "DesiCinemas / MoviesBazar — Vidmoly HLS with subtitles for Bollywood and South-Indian titles",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/desicinemas.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "hi"
+      ]
+    },
+    {
+      "id": "tamilblasters",
+      "name": "TamilBlasters",
+      "description": "TamilBlasters — LuluStream HLS for Tamil/Telugu/Malayalam/Kannada/Hindi movies and series",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/tamilblasters.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "ta",
+        "te",
+        "ml",
+        "kn",
+        "hi"
+      ]
+    },
+    {
+      "id": "vidbolt",
+      "name": "VidBolt",
+      "description": "vidbolt.pro TMDB embed: Orion/Callisto/Luna/Vega/Dracula servers, HLS + per-language MP4 (incl. Hindi/Tamil/Telugu), subtitles",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/vidbolt.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te"
+      ]
+    },
+    {
+      "id": "vidnest",
+      "name": "VidNest",
+      "description": "vidnest.fun TMDB embed (promox API): vidzee/flixhq/rpmvid/allmovies/goodstream servers, up to 4K, multi-language, subtitles",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/vidnest.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en",
+        "hi"
+      ]
+    },
+    {
+      "id": "xpass",
+      "name": "XPass",
+      "description": "play.xpass.top TMDB embed: VIP/LUL/MOL/WIS/BOX/MEG servers, subtitles from sub.1x2.space",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/xpass.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "cloudypk",
+      "name": "Cloudy.pk",
+      "description": "Hindi, Hindi-dubbed and Punjabi movies (VOE, StreamWish/VidHide, GXPlayer, Vidmoly, Streamtape, MixDrop, Dood, ok.ru)",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie"
+      ],
+      "filename": "providers/cloudypk.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "hi",
+        "pa"
+      ]
+    },
+    {
+      "id": "tamilgun",
+      "name": "TamilGun",
+      "description": "Tamil movies (PlayHQ / playallu HLS)",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie"
+      ],
+      "filename": "providers/tamilgun.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "ta"
+      ]
+    },
+    {
+      "id": "tamilcrow",
+      "name": "1TamilCrow",
+      "description": "Tamil movies and Tamil TV shows (VOE, VidHide, ok.ru)",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/tamilcrow.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "ta"
+      ]
+    },
+    {
+      "id": "kissasian",
+      "name": "KissAsian",
+      "description": "Asian drama and movies with English subtitles (dramavibe HLS; MyAsianTV mirrors)",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/kissasian.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "ko",
+        "zh",
+        "ja",
+        "th"
+      ]
+    },
+    {
+      "id": "vidrift",
+      "name": "VidRift",
+      "description": "VidRift embed: multi-language dubs (Orion: Original/Hindi/Tamil/Telugu/French/Russian/Spanish…), multi-audio Evion/Vexon HLS, 30+ subtitle languages",
+      "version": "1.0.1",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/vidrift.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te",
+        "fr",
+        "ru",
+        "es",
+        "pt"
+      ]
+    },
+    {
+      "id": "frembed",
+      "name": "Frembed",
+      "description": "Frembed (French): original-audio VO/VOSTFR first, then French dub (VF); VOE/Dood/Uqload hosts",
+      "version": "1.0.1",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/frembed.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "fr",
+        "en"
+      ]
+    },
+    {
+      "id": "devideosrc",
+      "name": "DeVideoSrc",
+      "description": "DeVideoSrc (German dub): Dropload, SuperVideo, DoodStream, MixDrop, VOE",
+      "version": "1.0.1",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/devideosrc.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "de"
+      ]
+    },
+    {
+      "id": "gokuhd",
+      "name": "GokuHD",
+      "description": "Hindi-dubbed anime series and movies via Google-Direct links",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "anime",
+        "tv",
+        "movie"
+      ],
+      "filename": "providers/gokuhd.js",
+      "enabled": true,
+      "formats": [
+        "mp4"
+      ],
+      "contentLanguage": [
+        "hi"
+      ]
+    },
+    {
+      "id": "downloadhub",
+      "name": "DownloadHub",
+      "description": "Hindi and Hollywood dual-audio movies and web series (HLS via dhubstream)",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/downloadhub.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "hi"
+      ]
+    },
+    {
+      "id": "jadoocinema",
+      "name": "JadooCinema",
+      "description": "Bengali and Hindi dubbed movies, 1-click Google-Direct downloads",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/jadoocinema.js",
+      "enabled": true,
+      "formats": [
+        "mp4"
+      ],
+      "contentLanguage": [
+        "hi",
+        "bn"
+      ]
+    },
+    {
+      "id": "bollyzone",
+      "name": "BollyZone",
+      "description": "Indian TV serials and daily dramas (HLS via tvlogy)",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "tv"
+      ],
+      "filename": "providers/bollyzone.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "hi"
+      ]
+    },
+    {
+      "id": "framextv",
+      "name": "FrameXTV",
+      "description": "FrameXTV (framextv.cc) direct HLS mirrors up to 4K, with OpenSubtitles tracks",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/framextv.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "lookmovie",
+      "name": "LookMovie",
+      "description": "LookMovie catalogue (lmscript.xyz) HLS 480p/720p/1080p, with OpenSubtitles tracks",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/lookmovie.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "vidspark",
+      "name": "VidSpark",
+      "description": "VidSpark (vidspark.to) Vidora HLS up to 1080p; partial catalogue",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/vidspark.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "hdtoday",
+      "name": "HDToday",
+      "description": "HDToday (hdtoday.one) Vidmoly HLS via 0123movie.space, key-checked, with subtitles",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/hdtoday.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "en"
+      ]
+    },
+    {
+      "id": "vidsrcbuzz",
+      "name": "VidSrc.buzz",
+      "description": "2embed.cc's VidSrc.buzz/VidEm.buzz proxied HLS servers (incl. Hindi/regional dubs when listed) with subtitles",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/vidsrcbuzz.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "en",
+        "hi"
+      ]
+    },
+    {
+      "id": "hdmovie2",
+      "name": "HDMovie2",
+      "description": "HDMovie2 (hdmovie2.forum) Bollywood/South/Hindi-dubbed movies: Abyss direct MP4 and OK.ru",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie"
+      ],
+      "filename": "providers/hdmovie2.js",
+      "enabled": true,
+      "formats": [
+        "mp4",
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "hi",
+        "ta",
+        "te"
+      ]
+    },
+    {
+      "id": "nxsha",
+      "name": "Nxsha",
+      "description": "nxsha.space multi-server API: Nitro, AwsPly, CastVid, StreamFlix, 4KHDHub and MoviesDrive files with Hindi/English/Tamil/Telugu audio, 2160p when available; every link checked",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/nxsha.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mkv",
+        "mp4"
+      ],
+      "contentLanguage": [
+        "en",
+        "hi",
+        "ta",
+        "te"
+      ]
+    },
+    {
+      "id": "q62",
+      "name": "Q62",
+      "description": "q62flix.ws self-hosted HLS: multi-audio releases (often incl. Hindi) with subtitles in the playlist; partial encodes dropped by runtime check. Smaller catalogue",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/q62.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "en",
+        "hi"
+      ]
+    },
+    {
+      "id": "zxcstream",
+      "name": "ZXCStream",
+      "description": "1embed.lol ZXC player (freekz.to): EXPO, NEON, AZURE 4K, MUXE, MOB and SPIDER servers via the site's signed source API; real 2160p on AZURE 4K/MOB, multi-audio (Hindi when present), 10-30 subtitle languages; every playlist checked",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/zxcstream.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "en",
+        "hi",
+        "und"
+      ]
+    },
+    {
+      "id": "punkflix",
+      "name": "Punkflix",
+      "description": "punkflix.net (\"Jennifer 4K\" source of the Cinezo/VidQueen player family used by cinezo.st, arrowtv, 111flix, sweetfox): HLS plus original MKV, 2160p for many movies, Hindi + English audio tracks, VTT subtitles; links checked",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/punkflix.js",
+      "enabled": true,
+      "formats": [
+        "m3u8",
+        "mkv"
+      ],
+      "contentLanguage": [
+        "en",
+        "hi"
+      ]
+    },
+    {
+      "id": "moonflix",
+      "name": "Moonflix",
+      "description": "moonflix.website primary \"Orion\" API (vidb onrender, filmu.in streams on rousav.tech): 1080p HLS with multi-audio (often Hindi) and in-stream subtitles; playlist checked",
+      "version": "1.0.0",
+      "author": "Morrow",
+      "supportedTypes": [
+        "movie",
+        "tv"
+      ],
+      "filename": "providers/moonflix.js",
+      "enabled": true,
+      "formats": [
+        "m3u8"
+      ],
+      "contentLanguage": [
+        "en",
+        "hi",
+        "und"
+      ]
+    }
+  ]
+}

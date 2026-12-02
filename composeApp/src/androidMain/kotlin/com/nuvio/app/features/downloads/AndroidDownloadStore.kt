@@ -69,11 +69,27 @@ internal class AndroidDownloadStore(private val directory: File) {
     }
 
     private fun load(): Map<String, AndroidDownloadTransfer> = directory.listFiles().orEmpty()
-        .filter { it.name.endsWith(".json") || it.name.endsWith(".json.bak") }
-        .map { File(it.path.removeSuffix(".bak")) }
+        .filter {
+            it.name.endsWith(".json") ||
+                it.name.endsWith(".json.bak") ||
+                it.name.endsWith(".json.new")
+        }
+        .map {
+            when {
+                it.name.endsWith(".json.bak") -> File(it.path.removeSuffix(".bak"))
+                it.name.endsWith(".json.new") -> File(it.path.removeSuffix(".new"))
+                else -> it
+            }
+        }
         .distinct()
         .mapNotNull { file ->
-            runCatching {
+            val pendingWrite = File("${file.path}.new")
+            val committedPendingTransfer = pendingWrite.takeIf(File::isFile)?.let { pending ->
+                runCatching {
+                    json.decodeFromString<AndroidDownloadTransfer>(pending.readBytes().decodeToString())
+                }.getOrNull()
+            }
+            committedPendingTransfer ?: runCatching {
                 json.decodeFromString<AndroidDownloadTransfer>(AtomicFile(file).readFully().decodeToString())
             }.getOrNull()
         }.associateBy { it.item.fileName }

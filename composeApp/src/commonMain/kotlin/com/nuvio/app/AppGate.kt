@@ -1,5 +1,6 @@
 package com.nuvio.app
 
+import co.touchlab.kermit.Logger
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
@@ -32,7 +33,6 @@ import com.nuvio.app.core.sync.ProfileSettingsSync
 import com.nuvio.app.core.sync.SyncManager
 import com.nuvio.app.core.ui.NativeProfileSwitcherController
 import com.nuvio.app.core.ui.NativeTabBridge
-import com.nuvio.app.core.ui.NuvioLoadingIndicator
 import com.nuvio.app.core.ui.NuvioTokens
 import com.nuvio.app.core.ui.PlatformBackHandler
 import com.nuvio.app.core.ui.nuvio
@@ -60,30 +60,86 @@ import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
 import com.nuvio.app.features.watchprogress.ContinueWatchingEnrichmentCache
 import com.nuvio.app.features.watchprogress.WatchProgressRepository
+import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.navigation.AppRoute
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.time.TimeSource
+
+private val profileRepositoryWarmupMutex = Mutex()
+private val appGateLog = Logger.withTag("AppGate")
+private data class ProfileRepositoryWarmKey(val userId: String, val profileId: Int)
+private var warmedProfileRepositoryKey: ProfileRepositoryWarmKey? = null
 
 internal suspend fun warmProfileBoundRepositories() {
+    val requestedProfile = ProfileRepository.state.value.activeProfile ?: return
+    val requestedKey = ProfileRepositoryWarmKey(
+        userId = requestedProfile.userId,
+        profileId = requestedProfile.profileIndex,
+    )
+    ProfileRepository.awaitProfileActivation(requestedKey.profileId)
+    val warmStartedAt = TimeSource.Monotonic.markNow()
     withContext(Dispatchers.Default) {
-        AddonRepository.initialize()
-        CollectionRepository.initialize()
-        val enabledAddons = AddonRepository.uiState.value.addons.enabledAddons()
-        ContinueWatchingPreferencesRepository.ensureLoaded()
-        DownloadsRepository.ensureLoaded()
-        EpisodeReleaseNotificationsRepository.ensureLoaded()
-        HomeCatalogSettingsRepository.syncCatalogs(enabledAddons)
-        LibraryRepository.ensureLoaded()
-        P2pSettingsRepository.ensureLoaded()
-        PlayerSettingsRepository.ensureLoaded()
-        TraktAuthRepository.ensureLoaded()
-        TraktSettingsRepository.ensureLoaded()
-        WatchedRepository.ensureLoaded()
-        WatchProgressRepository.ensureLoaded()
-        ContinueWatchingEnrichmentCache.warm(ProfileRepository.activeProfileId)
-        CollectionSyncService.startObserving()
-        ProfileSettingsSync.startObserving()
+        profileRepositoryWarmupMutex.withLock {
+            val activeProfile = ProfileRepository.state.value.activeProfile ?: return@withLock
+            val activeKey = ProfileRepositoryWarmKey(
+                userId = activeProfile.userId,
+                profileId = activeProfile.profileIndex,
+            )
+            if (activeKey != requestedKey || warmedProfileRepositoryKey == activeKey) {
+                return@withLock
+            }
+
+            coroutineScope {
+                val addonInitialization = async { AddonRepository.initialize() }
+                // Load providers at startup (bundled snapshot on fresh install) instead of
+                // on the first streams screen.
+                // Off the UI thread and after the first frames: restoring ~70 provider scripts
+                // from disk must never stall the splash or home animation.
+                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                    kotlinx.coroutines.delay(800)
+                    runCatching { com.nuvio.app.features.plugins.PluginRepository.initialize() }
+                }
+                val collectionInitialization = async { CollectionRepository.initialize() }
+                listOf(
+                    async { MetaScreenSettingsRepository.ensureLoaded() },
+                    async { ContinueWatchingPreferencesRepository.ensureLoaded() },
+                    async { DownloadsRepository.ensureLoaded() },
+                    async { EpisodeReleaseNotificationsRepository.ensureLoaded() },
+                    async { LibraryRepository.ensureLoaded() },
+                    async { P2pSettingsRepository.ensureLoaded() },
+                    async { PlayerSettingsRepository.ensureLoaded() },
+                    async { TraktAuthRepository.ensureLoaded() },
+                    async { TraktSettingsRepository.ensureLoaded() },
+                    async { WatchedRepository.ensureLoaded() },
+                    async { WatchProgressRepository.ensureLoaded() },
+                ).awaitAll()
+                addonInitialization.await()
+                collectionInitialization.await()
+            }
+
+            val profileAfterInitialization = ProfileRepository.state.value.activeProfile
+            if (
+                profileAfterInitialization == null ||
+                profileAfterInitialization.userId != activeKey.userId ||
+                profileAfterInitialization.profileIndex != activeKey.profileId
+            ) return@withLock
+            val enabledAddons = AddonRepository.uiState.value.addons.enabledAddons()
+            HomeCatalogSettingsRepository.syncCatalogs(enabledAddons)
+            ContinueWatchingEnrichmentCache.warm(activeKey.profileId)
+            CollectionSyncService.startObserving()
+            ProfileSettingsSync.startObserving()
+            warmedProfileRepositoryKey = activeKey
+            appGateLog.i {
+                "Profile ${activeKey.profileId} (${activeKey.userId}) repositories warmed in ${warmStartedAt.elapsedNow()}"
+            }
+        }
     }
 }
 
@@ -150,8 +206,17 @@ internal fun AppGate(
         if (!ownsAppRuntime) return@LaunchedEffect
         NetworkStatusRepository.ensureStarted()
         MemberAccessRepository.ensureStarted()
-        ProfileRepository.loadCachedProfiles()
-        AvatarRepository.fetchAvatars()
+        // Cached profiles are decoded from persistent storage. Keep that disk and
+        // JSON work off the main thread so low-memory phones can still render the
+        // startup/profile surface without a frame stall.
+        withContext(Dispatchers.IO) {
+            ProfileRepository.loadCachedProfiles(applyTheme = false)
+        }
+        // AppCompatDelegate locale changes must run on Android's main thread.
+        com.nuvio.app.features.settings.ThemeSettingsRepository.onProfileChanged()
+        launch(Dispatchers.IO) {
+            AvatarRepository.fetchAvatars()
+        }
     }
 
     val authState by AuthRepository.state.collectAsStateWithLifecycle()
@@ -195,6 +260,9 @@ internal fun AppGate(
     var mainContentStarted by rememberSaveable { mutableStateOf(false) }
     var switchingProfile by remember { mutableStateOf<NuvioProfile?>(null) }
     val gateScope = rememberCoroutineScope()
+    LaunchedEffect(gateScreen, profileSelectionLoading) {
+        DesktopUiControlBridgeState.publishGate(gateScreen, profileSelectionLoading)
+    }
     val externalMainContentReady = if (!renderMainContent && appGateController != null) {
         val ready by appGateController.mainContentReady.collectAsStateWithLifecycle()
         ready
@@ -223,14 +291,25 @@ internal fun AppGate(
         // and remote sync can take seconds and should not hold the profile gate open.
         gateScope.launch {
             if (ProfileRepository.activeProfileId != profile.profileIndex) return@launch
-            runCatching { warmProfileBoundRepositories() }
-            if (sync && ProfileRepository.activeProfileId == profile.profileIndex) {
-                runCatching {
-                    withContext(Dispatchers.Default) {
-                        SyncManager.pullAllForProfile(profile.profileIndex)
+            runCatching { ProfileRepository.awaitProfileActivation(profile.profileIndex) }
+            if (ProfileRepository.activeProfileId != profile.profileIndex) return@launch
+            // Remote sync (addon + provider lists) starts alongside local warm-up instead of
+            // after it, so a fresh install shows providers as soon as the network allows.
+            runCatching { AddonRepository.initialize() }
+            val remoteSync = if (sync) {
+                launch {
+                    if (ProfileRepository.activeProfileId != profile.profileIndex) return@launch
+                    runCatching {
+                        withContext(Dispatchers.Default) {
+                            SyncManager.pullAllForProfile(profile.profileIndex)
+                        }
                     }
                 }
+            } else {
+                null
             }
+            runCatching { warmProfileBoundRepositories() }
+            remoteSync?.join()
         }
     }
 
@@ -463,8 +542,12 @@ internal fun AppGate(
             targetState = gateScreen,
             label = "app_gate",
             transitionSpec = {
-                (fadeIn(tween(400)) + scaleIn(tween(400), initialScale = 0.94f))
-                    .togetherWith(fadeOut(tween(250)))
+                if (isLowEndDevice) {
+                    fadeIn(tween(140)).togetherWith(fadeOut(tween(100)))
+                } else {
+                    (fadeIn(tween(400)) + scaleIn(tween(400), initialScale = 0.94f))
+                        .togetherWith(fadeOut(tween(250)))
+                }
             },
         ) { currentGate ->
             when (currentGate) {
@@ -473,9 +556,8 @@ internal fun AppGate(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(MaterialTheme.nuvio.colors.background),
-                        contentAlignment = Alignment.Center,
                     ) {
-                        NuvioLoadingIndicator(color = MaterialTheme.nuvio.colors.accent)
+                        AppLoadingContent(modifier = Modifier.fillMaxSize())
                     }
                 }
                 AppGateScreen.Auth.name -> {
@@ -508,7 +590,10 @@ internal fun AppGate(
                             useNativeTabBar = useNativeTabBar,
                             useTabletFloatingTabBar = useTabletFloatingTabBar,
                             ownsAppRuntime = ownsAppRuntime,
-                            showLaunchOverlay = !profileSelectionLoading,
+                            // Keep a visible launch surface while a newly selected profile
+                            // mounts its home screen. Hiding it here leaves the transparent
+                            // first-frame scaffold looking like a black, frozen window.
+                            showLaunchOverlay = true,
                             onNavigate = onNavigate,
                             onGoBack = onGoBack,
                             onReplace = onReplace,
@@ -538,8 +623,8 @@ internal fun AppGate(
 
         androidx.compose.animation.AnimatedVisibility(
             visibleState = launchOverlayState,
-            enter = fadeIn(tween(400)),
-            exit = fadeOut(tween(400)),
+            enter = fadeIn(tween(if (isLowEndDevice) 140 else 400)),
+            exit = fadeOut(tween(if (isLowEndDevice) 140 else 400)),
             modifier = Modifier.fillMaxSize(),
         ) {
             AppLaunchOverlay(
@@ -555,9 +640,9 @@ internal fun AppGate(
             enter = if (skipProfileSelectionEnterAnimation) {
                 androidx.compose.animation.EnterTransition.None
             } else {
-                fadeIn(tween(400))
+                fadeIn(tween(if (isLowEndDevice) 140 else 400))
             },
-            exit = fadeOut(tween(400)),
+            exit = fadeOut(tween(if (isLowEndDevice) 140 else 400)),
             modifier = Modifier
                 .fillMaxSize()
                 .zIndex(NuvioTokens.Z.dialog),

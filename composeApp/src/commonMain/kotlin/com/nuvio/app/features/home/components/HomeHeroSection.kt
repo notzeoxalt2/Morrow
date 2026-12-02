@@ -29,8 +29,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,9 +46,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -57,12 +66,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nuvio.app.isDesktop
-import com.nuvio.app.core.ui.FullscreenActionButton
+import com.nuvio.app.isLowEndDevice
+import com.nuvio.app.isTv
 import com.nuvio.app.core.ui.DesktopBackdropVerticalBias
 import com.nuvio.app.core.ui.NuvioDesktopImageScaling
 import com.nuvio.app.core.ui.NuvioAsyncImage as AsyncImage
 import com.nuvio.app.core.ui.NuvioTokens
-import com.nuvio.app.core.ui.isFullscreenActionSupported
+import com.nuvio.app.core.ui.tvFocusOutline
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
 import com.nuvio.app.core.ui.heroStretchHeight
 import com.nuvio.app.core.ui.ScreenActivityEffect
@@ -70,6 +80,7 @@ import com.nuvio.app.core.ui.heroStretchZoom
 import com.nuvio.app.core.ui.ultrawideViewportProgress
 import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.features.tmdb.originalTmdbImageUrl
+import com.nuvio.app.features.tmdb.mobileTmdbBackdropUrl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -90,16 +101,17 @@ private const val HERO_SWIPE_THRESHOLD_FRACTION = 0.16f
 private const val HERO_SWIPE_VELOCITY_THRESHOLD = 300f
 private const val HERO_AUTO_SCROLL_INTERVAL_MS = 8_000L
 private const val MOBILE_HERO_VIEWPORT_RATIO = 0.82f
+private const val DESKTOP_HERO_VIEWPORT_RATIO = 0.76f
+private const val DESKTOP_ULTRAWIDE_HERO_VIEWPORT_RATIO = 0.84f
 private const val MOBILE_HERO_MIN_HEIGHT_DP = 360f
 private const val MOBILE_HERO_MAX_HEIGHT_DP = 760f
-private const val ULTRAWIDE_HERO_VIEWPORT_HEIGHT_RATIO = 1f
 private const val DESKTOP_HERO_ULTRAWIDE_HORIZONTAL_PADDING_DP = 120f
 private const val DESKTOP_HERO_ULTRAWIDE_BOTTOM_PADDING_DP = 192f
 private const val DESKTOP_HERO_TOP_FADE_HEIGHT_DP = 160f
 private const val DESKTOP_HERO_BOTTOM_FADE_HEIGHT_DP = 300f
-
 internal data class HomeHeroLayout(
     val isTablet: Boolean,
+    val isTelevision: Boolean = false,
     val heroHeight: Dp,
     val contentMaxWidth: Dp,
     val contentContainerMaxWidth: Dp,
@@ -122,12 +134,15 @@ fun HomeHeroSection(
     listState: LazyListState? = null,
     stretchPx: () -> Float = { 0f },
     onItemClick: ((MetaPreview) -> Unit)? = null,
+    onPlayClick: ((MetaPreview) -> Unit)? = null,
+    playFocusRequester: FocusRequester? = null,
 ) {
     if (items.isEmpty()) return
 
     val pagerState = rememberPagerState(pageCount = { items.size })
     val coroutineScope = rememberCoroutineScope()
     var pagerDragActive by remember { mutableStateOf(false) }
+    var tvHeroActionFocused by remember { mutableStateOf(false) }
     val autoScrollPage = pagerState.settledPage
 
     LaunchedEffect(pagerState) {
@@ -141,9 +156,26 @@ fun HomeHeroSection(
         }
     }
 
-    ScreenActivityEffect(autoScrollPage, items.size) { active ->
-        if (!active || items.size <= 1) return@ScreenActivityEffect
+    ScreenActivityEffect(
+        autoScrollPage,
+        items.size,
+        isTv,
+        tvHeroActionFocused,
+        listState?.isScrollInProgress,
+        isLowEndDevice,
+    ) { active ->
+        if (!active || items.size <= 1 || !shouldAutoAdvanceHero(isTv, tvHeroActionFocused, isLowEndDevice)) {
+            return@ScreenActivityEffect
+        }
         delay(HERO_AUTO_SCROLL_INTERVAL_MS)
+        if (
+            !shouldAutoAdvanceHero(
+                isTv = isTv,
+                tvHeroActionFocused = tvHeroActionFocused,
+                lowEndDevice = isLowEndDevice,
+                listIsScrolling = listState?.isScrollInProgress == true,
+            )
+        ) return@ScreenActivityEffect
         while (pagerState.isScrollInProgress) {
             delay(100L)
         }
@@ -162,8 +194,9 @@ fun HomeHeroSection(
                 onDragActiveChange = { pagerDragActive = it },
             )
             .then(
-                if (isDesktop) {
-                    Modifier.graphicsLayer { clip = true }
+                if (isDesktop || isTv) {
+                    // Large-screen hero art runs edge-to-edge behind the top navigation.
+                    Modifier.clip(RectangleShape)
                 } else {
                     Modifier.clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
                 },
@@ -173,7 +206,8 @@ fun HomeHeroSection(
             maxWidthDp = maxWidth.value,
             viewportHeightDp = viewportHeight?.value,
             mobileBelowSectionHeightHintDp = mobileBelowSectionHeightHint?.value,
-            preferDesktopLayout = isDesktop,
+            preferDesktopLayout = isDesktop || isTv,
+            preferTelevisionLayout = isTv,
         )
         val heroWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
         val heroHeightPx = with(LocalDensity.current) { layout.heroHeight.toPx() }
@@ -193,7 +227,7 @@ fun HomeHeroSection(
                 Box(modifier = Modifier.fillMaxSize())
             }
 
-            if (isDesktop) {
+            if (isDesktop || isTv) {
                 DesktopHomeHeroFrame(
                     items = items,
                     pagerState = pagerState,
@@ -209,6 +243,9 @@ fun HomeHeroSection(
                     ),
                     coroutineScope = coroutineScope,
                     onItemClick = onItemClick,
+                    onPlayClick = onPlayClick,
+                    playFocusRequester = playFocusRequester,
+                    onHeroActionFocusChanged = { if (isTv) tvHeroActionFocused = it },
                 )
             } else {
                 DefaultHomeHeroFrame(
@@ -222,6 +259,9 @@ fun HomeHeroSection(
                     includePagerNeighbors = pagerDragActive,
                     coroutineScope = coroutineScope,
                     onItemClick = onItemClick,
+                    onPlayClick = onPlayClick,
+                    playFocusRequester = playFocusRequester,
+                    onHeroActionFocusChanged = { if (isTv) tvHeroActionFocused = it },
                 )
             }
         }
@@ -246,7 +286,15 @@ private fun HeroBackgroundLayers(
         includePagerNeighbors = includePagerNeighbors,
     )
 
-    val backgroundMotionStrength = if (desktopFrame) layout.backgroundMotionStrength else 1f
+    val animateBackdropMotion = shouldAnimateHomeHeroBackdrop(
+        lowEndDevice = isLowEndDevice,
+        desktopFrame = desktopFrame,
+    )
+    val backgroundMotionStrength = when {
+        desktopFrame -> layout.backgroundMotionStrength
+        animateBackdropMotion -> 1f
+        else -> 0f
+    }
     layerPages.forEach { page ->
         val item = items[page]
         val imageUrl = item.banner ?: item.poster
@@ -261,12 +309,20 @@ private fun HeroBackgroundLayers(
                 .heroStretchZoom(stretchPx)
         }
         AsyncImage(
-            model = if (desktopFrame) originalTmdbImageUrl(imageUrl) else imageUrl,
+            model = if (desktopFrame) originalTmdbImageUrl(imageUrl) else mobileTmdbBackdropUrl(imageUrl),
             contentDescription = item.name,
             modifier = backgroundModifier
                 .graphicsLayer {
-                    val pageOffset = heroPageOffset(pagerState, page)
-                    val scrollOffsetPx = heroScrollOffsetPx(listState, heroHeightPx)
+                    val pageOffset = if (animateBackdropMotion) {
+                        heroPageOffset(pagerState, page)
+                    } else {
+                        0f
+                    }
+                    val scrollOffsetPx = if (animateBackdropMotion) {
+                        heroScrollOffsetPx(listState, heroHeightPx)
+                    } else {
+                        0f
+                    }
                     val scrollScale = if (desktopFrame) {
                         1f + (heroBackgroundScrollScale(scrollOffsetPx) - 1f) * backgroundMotionStrength
                     } else {
@@ -274,13 +330,21 @@ private fun HeroBackgroundLayers(
                     }
 
                     alpha = heroPageVisibility(pageOffset)
-                    translationX = -pageOffset * heroWidthPx * HERO_BACKGROUND_PARALLAX
+                    translationX = if (animateBackdropMotion) {
+                        -pageOffset * heroWidthPx * HERO_BACKGROUND_PARALLAX
+                    } else {
+                        0f
+                    }
                     translationY = if (desktopFrame) {
                         heroDesktopBackgroundScrollTranslationY(scrollOffsetPx) * backgroundMotionStrength
                     } else {
                         heroBackgroundScrollTranslationY(scrollOffsetPx)
                     }
-                    val baseScale = if (desktopFrame) 1f else HERO_BACKGROUND_SCALE
+                    val baseScale = if (desktopFrame || !animateBackdropMotion) {
+                        1f
+                    } else {
+                        HERO_BACKGROUND_SCALE
+                    }
                     scaleX = baseScale * scrollScale
                     scaleY = baseScale * scrollScale
                 },
@@ -369,34 +433,23 @@ private fun HeroDesktopContentLayers(
     items: List<MetaPreview>,
     pagerState: PagerState,
     layout: HomeHeroLayout,
-    heroWidthPx: Float,
     onItemClick: ((MetaPreview) -> Unit)?,
-    includePagerNeighbors: Boolean,
+    onPlayClick: ((MetaPreview) -> Unit)?,
+    tvPlayFocusRequester: FocusRequester?,
+    onHeroActionFocusChanged: (Boolean) -> Unit,
 ) {
-    val layerPages = rememberHeroLayerPages(
-        pagerState = pagerState,
-        itemCount = items.size,
-        includePagerNeighbors = includePagerNeighbors,
+    // Keep title, description and actions on one stable slide while the artwork moves.
+    // Rendering both neighboring content blocks during a pager animation ghosts the text
+    // and duplicates the buttons, which is especially noticeable on desktop hero banners.
+    val page = pagerState.settledPage.coerceIn(0, items.lastIndex)
+    DesktopHeroContentBlock(
+        item = items[page],
+        layout = layout,
+        onItemClick = onItemClick,
+        onPlayClick = onPlayClick,
+        tvPlayFocusRequester = tvPlayFocusRequester,
+        onHeroActionFocusChanged = onHeroActionFocusChanged,
     )
-
-    layerPages.forEach { page ->
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    val pageOffset = heroPageOffset(pagerState, page)
-
-                    alpha = heroPageVisibility(pageOffset)
-                    translationX = -pageOffset * heroWidthPx * HERO_CONTENT_PARALLAX
-                },
-        ) {
-            DesktopHeroContentBlock(
-                item = items[page],
-                layout = layout,
-                onItemClick = onItemClick,
-            )
-        }
-    }
 }
 
 @Composable
@@ -411,7 +464,19 @@ private fun DefaultHomeHeroFrame(
     includePagerNeighbors: Boolean,
     coroutineScope: CoroutineScope,
     onItemClick: ((MetaPreview) -> Unit)?,
+    onPlayClick: ((MetaPreview) -> Unit)?,
+    playFocusRequester: FocusRequester?,
+    onHeroActionFocusChanged: (Boolean) -> Unit,
 ) {
+    val tvPlayFocusRequester = playFocusRequester ?: remember { FocusRequester() }
+    LaunchedEffect(isTv, onPlayClick != null) {
+        if (isTv && onPlayClick != null) {
+            // Give the hero action row one frame to attach before requesting TV focus.
+            delay(120)
+            tvPlayFocusRequester.requestFocus()
+        }
+    }
+
     Box(
         modifier = Modifier.fillMaxSize(),
     ) {
@@ -482,7 +547,34 @@ private fun DefaultHomeHeroFrame(
                 )
             }
 
-            if (!layout.isTablet) {
+            if (isTv && (onPlayClick != null || onItemClick != null)) {
+                val activeItem = currentHeroItem(items, pagerState)
+                Spacer(modifier = Modifier.height(16.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onPlayClick != null) {
+                        TvHeroActionButton(
+                            label = stringResource(Res.string.action_play),
+                            icon = Icons.Filled.PlayArrow,
+                            primary = true,
+                            focusRequester = tvPlayFocusRequester,
+                            onFocusChanged = onHeroActionFocusChanged,
+                            onClick = { onPlayClick(activeItem) },
+                        )
+                    }
+                    if (onItemClick != null) {
+                        TvHeroActionButton(
+                            label = stringResource(Res.string.home_more_info),
+                            icon = Icons.Filled.Info,
+                            primary = false,
+                            onFocusChanged = onHeroActionFocusChanged,
+                            onClick = { onItemClick(activeItem) },
+                        )
+                    }
+                }
+            } else if (!layout.isTablet) {
                 Spacer(modifier = Modifier.height(14.dp))
                 Surface(
                     modifier = Modifier
@@ -513,6 +605,46 @@ private fun DefaultHomeHeroFrame(
 }
 
 @Composable
+private fun TvHeroActionButton(
+    label: String,
+    icon: ImageVector,
+    primary: Boolean,
+    focusRequester: FocusRequester? = null,
+    onFocusChanged: (Boolean) -> Unit = {},
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .height(52.dp)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { onFocusChanged(it.isFocused) }
+            .tvFocusOutline(cornerRadius = 8.dp, strokeWidth = 3.dp)
+            .clickable(onClick = onClick),
+        color = if (primary) Color.White else Color(0xCC333333),
+        contentColor = if (primary) Color.Black else Color.White,
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
 private fun DesktopHomeHeroFrame(
     items: List<MetaPreview>,
     pagerState: PagerState,
@@ -525,7 +657,18 @@ private fun DesktopHomeHeroFrame(
     contentHorizontalPadding: Dp,
     coroutineScope: CoroutineScope,
     onItemClick: ((MetaPreview) -> Unit)?,
+    onPlayClick: ((MetaPreview) -> Unit)?,
+    playFocusRequester: FocusRequester?,
+    onHeroActionFocusChanged: (Boolean) -> Unit,
 ) {
+    val tvPlayFocusRequester = playFocusRequester ?: remember { FocusRequester() }
+    LaunchedEffect(isTv, onPlayClick != null) {
+        if (isTv && onPlayClick != null) {
+            delay(120)
+            tvPlayFocusRequester.requestFocus()
+        }
+    }
+
     val colorScheme = MaterialTheme.colorScheme
     val opacity = NuvioTokens.Opacity
     val space = NuvioTokens.Space
@@ -556,7 +699,7 @@ private fun DesktopHomeHeroFrame(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            backgroundColor.copy(alpha = opacity.overlayHeavy),
+                            backgroundColor.copy(alpha = if (layout.isTelevision) 0.98f else opacity.overlayHeavy),
                             Color.Transparent,
                         ),
                     ),
@@ -618,24 +761,10 @@ private fun DesktopHomeHeroFrame(
                     items = items,
                     pagerState = pagerState,
                     layout = layout,
-                    heroWidthPx = heroWidthPx,
                     onItemClick = onItemClick,
-                    includePagerNeighbors = includePagerNeighbors,
-                )
-            }
-
-            if (isFullscreenActionSupported) {
-                FullscreenActionButton(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(
-                            top = space.s32,
-                            end = contentHorizontalPadding,
-                        ),
-                    buttonSize = 48.dp,
-                    iconSize = 24.dp,
-                    containerColor = colorScheme.surfaceVariant.copy(alpha = 0.82f),
-                    contentColor = colorScheme.onSurface,
+                    onPlayClick = onPlayClick,
+                    tvPlayFocusRequester = if (isTv) tvPlayFocusRequester else null,
+                    onHeroActionFocusChanged = onHeroActionFocusChanged,
                 )
             }
 
@@ -863,6 +992,9 @@ private fun DesktopHeroContentBlock(
     item: MetaPreview,
     layout: HomeHeroLayout,
     onItemClick: ((MetaPreview) -> Unit)?,
+    onPlayClick: ((MetaPreview) -> Unit)?,
+    tvPlayFocusRequester: FocusRequester?,
+    onHeroActionFocusChanged: (Boolean) -> Unit,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     var logoLoadError by remember(item.type, item.id, item.logo) {
@@ -935,7 +1067,7 @@ private fun DesktopHeroContentBlock(
         }
 
         item.description?.takeIf { it.isNotBlank() }?.let { description ->
-            Spacer(modifier = Modifier.height(NuvioTokens.Space.s16))
+            Spacer(modifier = Modifier.height(if (layout.isTelevision) 10.dp else NuvioTokens.Space.s16))
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodyLarge.copy(
@@ -944,35 +1076,89 @@ private fun DesktopHeroContentBlock(
                     letterSpacing = NuvioTokens.LetterSpacing.none,
                 ),
                 color = colorScheme.onSurface,
-                maxLines = 4,
+                maxLines = if (layout.isTelevision) 2 else 3,
                 overflow = TextOverflow.Ellipsis,
             )
         }
 
-        if (onItemClick != null) {
-            Spacer(modifier = Modifier.height(NuvioTokens.Space.s24))
+        if (onPlayClick != null || onItemClick != null) {
+            Spacer(modifier = Modifier.height(if (layout.isTelevision) 16.dp else NuvioTokens.Space.s24))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s12),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    modifier = Modifier
-                        .height(48.dp)
-                        .clickable { onItemClick(item) },
-                    color = colorScheme.onBackground,
-                    contentColor = colorScheme.background,
-                    shape = RoundedCornerShape(40.dp),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 24.dp),
-                        contentAlignment = Alignment.Center,
+                if (onPlayClick != null) {
+                    Surface(
+                        modifier = Modifier
+                            .height(48.dp)
+                            .then(
+                                if (tvPlayFocusRequester != null) {
+                                    Modifier
+                                        .focusRequester(tvPlayFocusRequester)
+                                        .onFocusChanged { onHeroActionFocusChanged(it.isFocused) }
+                                        .tvFocusOutline(4.dp, strokeWidth = 3.dp)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable { onPlayClick(item) },
+                        color = Color.White,
+                        contentColor = Color.Black,
+                        shape = RoundedCornerShape(4.dp),
                     ) {
-                        Text(
-                            text = stringResource(Res.string.home_view_details),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 22.dp),
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Text(
+                                text = stringResource(Res.string.action_play),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                if (onItemClick != null) {
+                    Surface(
+                        modifier = Modifier
+                            .height(48.dp)
+                            .onFocusChanged { onHeroActionFocusChanged(it.isFocused) }
+                            .then(
+                                if (isTv) {
+                                    Modifier.tvFocusOutline(4.dp, strokeWidth = 3.dp)
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .clickable { onItemClick(item) },
+                        color = Color(0xB3333333),
+                        contentColor = Color.White,
+                        shape = RoundedCornerShape(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = stringResource(Res.string.home_more_info),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -989,6 +1175,7 @@ private fun desktopHeroLogoWidthFraction(layout: HomeHeroLayout): Float =
 
 private fun desktopHeroLogoSlotHeight(layout: HomeHeroLayout): Dp =
     when {
+        layout.isTelevision -> 64.dp
         layout.contentMaxWidth >= 640.dp -> 120.dp
         layout.contentMaxWidth >= 520.dp -> 112.dp
         else -> 104.dp
@@ -1017,7 +1204,25 @@ internal fun homeHeroLayout(
     viewportHeightDp: Float? = null,
     mobileBelowSectionHeightHintDp: Float? = null,
     preferDesktopLayout: Boolean = false,
+    preferTelevisionLayout: Boolean = false,
 ): HomeHeroLayout {
+    if (preferTelevisionLayout) {
+        return HomeHeroLayout(
+            isTablet = true,
+            isTelevision = true,
+            heroHeight = desktopHeroHeight(maxWidthDp, viewportHeightDp),
+            contentMaxWidth = 660.dp,
+            contentContainerMaxWidth = maxWidthDp.dp,
+            contentWidthFraction = 0.52f,
+            contentHorizontalPadding = 52.dp,
+            contentVerticalPadding = 0.dp,
+            topFadeHeight = 220.dp,
+            bottomFadeHeight = 280.dp,
+            logoWidthFraction = 0.68f,
+            backgroundMotionStrength = 0.25f,
+        )
+    }
+
     if (preferDesktopLayout) {
         val heroHeight = desktopHeroHeight(
             maxWidthDp = maxWidthDp,
@@ -1033,9 +1238,9 @@ internal fun homeHeroLayout(
         return HomeHeroLayout(
             isTablet = true,
             heroHeight = heroHeight,
-            contentMaxWidth = 760.dp,
+            contentMaxWidth = 660.dp,
             contentContainerMaxWidth = maxWidthDp.dp,
-            contentWidthFraction = 0.58f,
+            contentWidthFraction = 0.5f,
             contentHorizontalPadding = lerp(
                 start = standardHorizontalPadding,
                 stop = DESKTOP_HERO_ULTRAWIDE_HORIZONTAL_PADDING_DP,
@@ -1117,7 +1322,9 @@ private fun desktopHeroHeight(
     maxWidthDp: Float,
     viewportHeightDp: Float?,
 ): Dp {
-    val baselineHeight = (maxWidthDp * 0.56f).dp.coerceIn(460.dp, 660.dp)
+    val baselineHeight = viewportHeightDp?.let { viewport ->
+        (viewport * DESKTOP_HERO_VIEWPORT_RATIO).dp.coerceIn(460.dp, 760.dp)
+    } ?: (maxWidthDp * 0.48f).dp.coerceIn(440.dp, 640.dp)
     val viewportHeight = viewportHeightDp ?: return baselineHeight
     val ultrawideProgress = ultrawideViewportProgress(
         widthDp = maxWidthDp,
@@ -1125,7 +1332,7 @@ private fun desktopHeroHeight(
     )
     if (ultrawideProgress <= 0f) return baselineHeight
 
-    val ultrawideHeight = (viewportHeight * ULTRAWIDE_HERO_VIEWPORT_HEIGHT_RATIO).dp
+    val ultrawideHeight = (viewportHeight * DESKTOP_ULTRAWIDE_HERO_VIEWPORT_RATIO).dp
         .coerceAtLeast(baselineHeight)
     return (
         baselineHeight.value +
@@ -1297,3 +1504,15 @@ private fun resolveHeroTargetPage(
         else -> currentPage
     }
 }
+
+internal fun shouldAutoAdvanceHero(
+    isTv: Boolean,
+    tvHeroActionFocused: Boolean,
+    lowEndDevice: Boolean = false,
+    listIsScrolling: Boolean = false,
+): Boolean = !lowEndDevice && !listIsScrolling && (!isTv || !tvHeroActionFocused)
+
+internal fun shouldAnimateHomeHeroBackdrop(
+    lowEndDevice: Boolean,
+    desktopFrame: Boolean,
+): Boolean = desktopFrame || !lowEndDevice

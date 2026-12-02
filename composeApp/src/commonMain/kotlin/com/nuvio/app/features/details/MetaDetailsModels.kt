@@ -7,8 +7,12 @@ data class MetaDetails(
     val id: String,
     val type: String,
     val name: String,
+    /** AniList identity resolved from a public anime crosswalk, when available. */
+    val anilistId: Int? = null,
     /** AniList-to-MAL mapping used by anime skip-time services. */
     val malId: Int? = null,
+    /** Exact metadata title, AniList titles, and synonyms for provider-specific catalog searches. */
+    val animeTitleAliases: List<String> = emptyList(),
     val imdbId: String? = null,
     val poster: String? = null,
     val background: String? = null,
@@ -105,6 +109,10 @@ data class MetaVideo(
     val streams: List<StreamItem> = emptyList(),
     /** Exact MAL entry for a season/episode when AniZip maps split anime seasons. */
     val animeMalId: Int? = null,
+    /** AniList entry and episode number for the exact selected installment. */
+    val animeEntryId: Int? = null,
+    val animeEntryEpisode: Int? = null,
+    val animeEntryTitle: String? = null,
 )
 
 data class MetaDetailsUiState(

@@ -30,6 +30,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CheckCircleOutline
@@ -68,6 +71,7 @@ import androidx.compose.ui.window.PopupProperties
 import com.nuvio.app.core.build.AppFeaturePolicy
 import com.nuvio.app.core.build.TrailerPlaybackMode
 import com.nuvio.app.core.format.formatReleaseDateForDisplay
+import com.nuvio.app.core.ui.LocalScreenActive
 import com.nuvio.app.core.ui.NuvioAsyncImage
 import com.nuvio.app.core.ui.NuvioPosterWatchedOverlay
 import com.nuvio.app.core.ui.NuvioTokens
@@ -97,12 +101,13 @@ import nuvio.composeapp.generated.resources.hero_mark_unwatched
 import nuvio.composeapp.generated.resources.hero_mark_watched
 import nuvio.composeapp.generated.resources.hero_remove_from_library
 import nuvio.composeapp.generated.resources.home_view_details
+import nuvio.composeapp.generated.resources.home_episodes_and_details
 import nuvio.composeapp.generated.resources.poster_logo_content_description
 import nuvio.composeapp.generated.resources.tracking_lists_update_failed
 import org.jetbrains.compose.resources.stringResource
 
-private const val HoverPreviewCloseDelayMillis = 120L
-private const val HoverPreviewEnterDurationMillis = 260
+private const val HoverPreviewCloseDelayMillis = 280L
+private const val HoverPreviewEnterDurationMillis = 200
 private const val HoverPreviewExitDurationMillis = 170
 private const val HoverTrailerExtractionDebounceMillis = 1_000L
 private val HoverPreviewWidth = 420.dp
@@ -123,6 +128,7 @@ internal fun HomePosterHoverPreview(
     }
 
     val posterCardStyle = rememberPosterCardStyleUiState()
+    val screenActive = LocalScreenActive.current
     val trailerPlaybackEnabled = AppFeaturePolicy.trailerPlaybackMode == TrailerPlaybackMode.IN_APP &&
         posterCardStyle.hoverPreviewTrailerEnabled
     if (!posterCardStyle.hoverPreviewEnabled) {
@@ -163,11 +169,17 @@ internal fun HomePosterHoverPreview(
     }
 
     LaunchedEffect(
+        screenActive,
         anchorHovered,
         previewHovered,
         posterCardStyle.hoverPreviewOpenDelayMillis,
         previewDismissedByScroll,
     ) {
+        if (!screenActive) {
+            previewVisible = false
+            popupMounted = false
+            return@LaunchedEffect
+        }
         if (previewDismissedByScroll) {
             if (!anchorHovered && !previewHovered) {
                 previewDismissedByScroll = false
@@ -189,8 +201,9 @@ internal fun HomePosterHoverPreview(
         }
     }
 
-    LaunchedEffect(anchorHovered, trailerPlaybackEnabled) {
+    LaunchedEffect(screenActive, anchorHovered, trailerPlaybackEnabled) {
         if (
+            screenActive &&
             anchorHovered &&
             trailerPlaybackEnabled &&
             trailerPlaybackSource == null &&
@@ -203,11 +216,16 @@ internal fun HomePosterHoverPreview(
     }
 
     LaunchedEffect(
+        screenActive,
         trailerRequestId,
         trailerPlaybackEnabled,
         item.type,
         item.id,
     ) {
+        if (!screenActive) {
+            trailerResolutionPending = false
+            return@LaunchedEffect
+        }
         if (!trailerPlaybackEnabled) {
             trailerPlaybackSource = null
             trailerResolutionPending = false
@@ -222,7 +240,7 @@ internal fun HomePosterHoverPreview(
     }
 
     LaunchedEffect(popupMounted, item.type, item.id) {
-        if (popupMounted) {
+        if (popupMounted && screenActive) {
             previewIsSaved = LibraryRepository.isSaved(item.id, item.type)
         }
     }
@@ -279,7 +297,7 @@ internal fun HomePosterHoverPreview(
     Box(modifier = modifier) {
         content(Modifier.hoverable(anchorInteractionSource))
 
-        if (popupMounted) {
+        if (popupMounted && screenActive) {
             Popup(
                 popupPositionProvider = positionProvider,
                 properties = PopupProperties(focusable = false),
@@ -506,34 +524,27 @@ private fun HomePosterPreviewCard(
                     horizontalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s10),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Surface(
+                    // Netflix-style round white play button.
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(NuvioTokens.Space.s40),
-                        color = tokens.colors.accent,
-                        contentColor = tokens.colors.onAccent,
-                        shape = tokens.shapes.button,
+                            .size(NuvioTokens.Space.s40)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .clickable(onClick = onClick),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clickable(onClick = onClick)
-                                .padding(horizontal = NuvioTokens.Space.s16),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(Res.string.home_view_details),
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1,
-                            )
-                            Spacer(modifier = Modifier.width(NuvioTokens.Space.s8))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(NuvioTokens.Icon.sm),
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = stringResource(
+                                if (item.type.lowercase() in setOf("series", "tv")) {
+                                    Res.string.home_episodes_and_details
+                                } else {
+                                    Res.string.home_view_details
+                                },
+                            ),
+                            tint = Color.Black,
+                            modifier = Modifier.size(26.dp),
+                        )
                     }
 
                     DetailIconAction(
@@ -565,6 +576,24 @@ private fun HomePosterPreviewCard(
                         onClick = onSaveClick,
                         size = NuvioTokens.Space.s40,
                     )
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    Box(
+                        modifier = Modifier
+                            .size(NuvioTokens.Space.s40)
+                            .clip(CircleShape)
+                            .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                            .clickable(onClick = onClick),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                 }
             }
         }

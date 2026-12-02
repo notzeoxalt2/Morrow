@@ -66,6 +66,7 @@ internal fun PlayerScreenRuntime.lockPlayerControls() {
     showAudioModal = false
     showSubtitleModal = false
     showQuickTracksModal = false
+    showSpeedPanel = false
     showVideoSettingsModal = false
     showSourcesPanel = false
     showEpisodesPanel = false
@@ -173,6 +174,7 @@ internal fun PlayerScreenRuntime.prepareTogglePlaybackForNativeFallback(revealCo
 
 internal fun PlayerScreenRuntime.seekBy(offsetMs: Long) {
     playerController?.seekBy(offsetMs)
+    showOptimisticSeekPosition(playbackSnapshot.positionMs + offsetMs)
     applySeekByControlFeedback(offsetMs)
 }
 
@@ -234,6 +236,7 @@ private fun PlayerScreenRuntime.handleDoubleTapSeek(
     }
     if (sendToController) {
         playerController?.seekTo(targetPositionMs)
+        showOptimisticSeekPosition(targetPositionMs)
     }
     scheduleProgressSyncAfterSeek()
     showSeekFeedback(direction, nextState.amountMs)
@@ -365,4 +368,11 @@ internal fun PlayerScreenRuntime.rememberSurfaceGestureCallbacks(): PlayerSurfac
             scheduleProgressSyncAfterSeek()
         },
     )
+}
+
+/** Move the timeline immediately; the next player poll would otherwise snap it back for up to 500 ms. */
+internal fun PlayerScreenRuntime.showOptimisticSeekPosition(targetPositionMs: Long) {
+    val duration = playbackSnapshot.durationMs
+    val clamped = if (duration > 0L) targetPositionMs.coerceIn(0L, duration) else targetPositionMs.coerceAtLeast(0L)
+    playbackSnapshot = playbackSnapshot.copy(positionMs = clamped)
 }

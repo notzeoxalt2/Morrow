@@ -31,36 +31,58 @@ async function getStreams(tmdbId, mediaType = "tv", season = 1, episode = 1) {
     const context = globalThis.MORROW_MEDIA_CONTEXT || {};
     const safeEpisode = Math.max(1, parseInt(context.animeEpisode || episode, 10) || 1);
     if (!context.anilistId && Number(season) > 1) return [];
-    let queryTitle = context.animeTitle || null;
-
-    if (!queryTitle && (String(tmdbId).startsWith("tt") || /^\d+$/.test(String(tmdbId)))) {
-      queryTitle = await getTitleFromTmdb(tmdbId, mediaType);
-    } else if (!queryTitle) {
-      queryTitle = String(tmdbId);
+    let queryTitles = typeof globalThis.morrowAnimeTitleAliases === 'function'
+      ? globalThis.morrowAnimeTitleAliases(context)
+      : [context.animeTitle].filter(Boolean);
+    if (!queryTitles.length && (String(tmdbId).startsWith("tt") || /^\d+$/.test(String(tmdbId)))) {
+      const tmdbTitle = await getTitleFromTmdb(tmdbId, mediaType);
+      if (tmdbTitle) queryTitles = [tmdbTitle];
+    } else if (!queryTitles.length) {
+      queryTitles = [String(tmdbId)];
     }
+    if (!queryTitles.length) return [];
 
-    if (!queryTitle) return [];
-    const cleanTitle = String(context.animeTitle || queryTitle).trim();
-
-    const searchRes = await fetch(`https://anikage.cc/api/media/anime/search?q=${encodeURIComponent(cleanTitle)}`, {
-      headers: {
-        'User-Agent': USER_AGENT,
-        'Accept': 'application/json'
+    const normalizeTitle = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const expectedTitles = new Set(queryTitles.map(normalizeTitle).filter(Boolean));
+    const animeById = new Map();
+    let matchedByAnilistId = null;
+    // Search the installment title first, then its known aliases. Search APIs
+    // can omit English spellings even when the catalog entry exists. Keep the
+    // result exact by AniList ID whenever we have one, and never fan out after
+    // the site's rate limit response.
+    for (const queryTitle of queryTitles.slice(0, 5)) {
+      let searchRes;
+      try {
+        searchRes = await fetch(`https://anikage.cc/api/media/anime/search?q=${encodeURIComponent(queryTitle)}`, {
+          headers: { 'User-Agent': USER_AGENT, 'Accept': 'application/json' }
+        });
+      } catch (_) { continue; }
+      if (searchRes.status === 429) break;
+      if (!searchRes.ok) continue;
+      let searchJson;
+      try { searchJson = await searchRes.json(); } catch (_) { continue; }
+      const animeList = (searchJson.data || []).filter(a =>
+        mediaType === 'movie' ? a.format === 'MOVIE' : a.format !== 'MOVIE');
+      if (context.anilistId) {
+        const matches = animeList.filter(a => Number(a.anilistId) === Number(context.anilistId));
+        if (matches.length === 1) { matchedByAnilistId = matches[0]; break; }
+        if (matches.length > 1) return [];
+      } else {
+        for (const anime of animeList) {
+          const names = [anime.title?.romaji, anime.title?.english, anime.title?.native];
+          if (names.some(title => expectedTitles.has(normalizeTitle(title)))) {
+            const key = anime.id || anime.slug;
+            if (key) animeById.set(String(key), anime);
+          }
+        }
       }
-    });
-    if (!searchRes.ok) return [];
-    const searchJson = await searchRes.json();
-    const animeList = (searchJson.data || []).filter(a =>
-      mediaType === 'movie' ? a.format === 'MOVIE' : a.format !== 'MOVIE');
-    if (!animeList.length) return [];
-
-    const normTitle = cleanTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const matches = context.anilistId
-      ? animeList.filter(a => Number(a.anilistId) === Number(context.anilistId))
-      : animeList.filter(a => [a.title?.romaji, a.title?.english, a.title?.native]
-          .some(title => String(title || '').toLowerCase().replace(/[^a-z0-9]/g, '') === normTitle));
+    }
+    const matches = matchedByAnilistId ? [matchedByAnilistId] : [...animeById.values()];
     if (matches.length !== 1) return [];
     const anime = matches[0];
+    const cleanTitle = String(
+      context.animeTitle || anime.title?.english || anime.title?.romaji || anime.title?.native || anime.slug || 'Anime'
+    ).trim();
 
     const slug = anime.slug;
     if (!slug) return [];
@@ -150,8 +172,12 @@ async function getStreams(tmdbId, mediaType = "tv", season = 1, episode = 1) {
     }
 
     const settled = [];
-    for (let offset = 0; offset < fetchTasks.length; offset += 4) {
-      settled.push(...await Promise.all(fetchTasks.slice(offset, offset + 4).map(task => task())));
+    // The site rate-limits source resolution aggressively. Scrape its server
+    // variants one at a time per title instead of bursting four requests; the
+    // app already runs independent providers concurrently.
+    for (const task of fetchTasks) {
+      if (cooldownSeconds) break;
+      settled.push(await task());
     }
     const allStreams = settled.flat();
     if (!allStreams.length && cooldownSeconds) throw new Error(`Anikage rate limit: try again in ${cooldownSeconds} seconds`);

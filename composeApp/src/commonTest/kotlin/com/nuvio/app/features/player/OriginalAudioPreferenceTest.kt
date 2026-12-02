@@ -13,6 +13,44 @@ import kotlin.test.assertTrue
 
 class OriginalAudioPreferenceTest {
     @Test
+    fun saltSourceSelectsHindiOnStartupAndRespectsManualSelection() {
+        val tracks = listOf(
+            AudioTrack(0, "1", "Japanese", "jpn", true),
+            AudioTrack(1, "2", "Hindi", "hin"),
+        )
+        val controller = RecordingController(tracks)
+        val runtime = runtime(controller, contentLanguage = "ja")
+        runtime.activeProviderName = "AnimeSalt"
+        runtime.refreshTracks()
+
+        assertEquals("hi", controller.audioLanguagePreferences.last().first())
+        assertEquals(listOf(1), controller.audioSelections)
+
+        // A selection made during playback remains under the viewer's control.
+        runtime.isUserExplicitAudioSelection = true
+        controller.reportAudioSelection(0)
+        runtime.refreshTracks()
+        assertEquals(listOf(1), controller.audioSelections)
+    }
+
+    @Test
+    fun saltSourceDoesNotRestoreJapaneseInsteadOfItsHindiDefault() {
+        val controller = RecordingController(listOf(
+            AudioTrack(0, "1", "Japanese", "jpn", true),
+            AudioTrack(1, "2", "Hindi", "hin"),
+        ))
+        val runtime = runtime(controller, contentLanguage = "ja")
+        runtime.activeProviderName = "SaltAnime · Morrow Anime X1"
+        runtime.audioTracks = controller.tracks
+
+        runtime.restorePersistedAudioPreference(PersistedPlayerTrackPreference(audioLanguage = "ja"))
+        assertFalse(runtime.isUserExplicitAudioSelection)
+        assertTrue(controller.audioSelections.isEmpty())
+        runtime.refreshTracks()
+        assertEquals(listOf(1), controller.audioSelections)
+    }
+
+    @Test
     fun tmdbDetailsAvailableBeforePlaybackSelectOriginalAudio() {
         val controller = RecordingController(audioTracks())
         val runtime = runtime(controller)

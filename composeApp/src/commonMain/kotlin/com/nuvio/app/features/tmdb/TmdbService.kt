@@ -27,13 +27,7 @@ object TmdbService {
             return mapping.imdb_id?.let { imdbToTmdb(it, mediaType, apiKey) }
         }
 
-        val normalized = videoId
-            .removePrefix("tmdb:")
-            .removePrefix("movie:")
-            .removePrefix("series:")
-            .substringBefore(':')
-            .substringBefore('/')
-            .trim()
+        val normalized = normalizeTmdbLookupId(videoId)
 
         if (normalized.isBlank()) return null
         if (normalized.all(Char::isDigit)) return normalized
@@ -43,8 +37,7 @@ object TmdbService {
 
         // Fallback: use the IMDB ID supplied by the addon's meta response
         val normalizedFallback = fallbackImdbId
-            ?.trim()
-            ?.substringBefore(':')
+            ?.let(::normalizeTmdbLookupId)
             ?.takeIf { it.startsWith("tt", ignoreCase = true) }
         if (normalizedFallback != null) {
             return imdbToTmdb(imdbId = normalizedFallback, mediaType = mediaType, apiKey = apiKey)
@@ -100,11 +93,11 @@ object TmdbService {
         }
         if (body == null) return null
 
-        var resultId = when (normalizedType) {
-            "movie" -> body.movieResults.firstOrNull()?.id ?: body.tvResults.firstOrNull()?.id
-            "tv" -> body.tvResults.firstOrNull()?.id ?: body.movieResults.firstOrNull()?.id
-            else -> body.movieResults.firstOrNull()?.id ?: body.tvResults.firstOrNull()?.id
-        }?.takeIf { it > 0 }?.toString()
+        val resultId = selectTmdbExternalId(
+            mediaType = normalizedType,
+            movieIds = body.movieResults.map { it.id },
+            tvIds = body.tvResults.map { it.id },
+        )?.toString()
 
         if (resultId != null) {
             cacheMutex.withLock {
@@ -138,6 +131,26 @@ object TmdbService {
             else -> mediaType.trim().lowercase()
         }
 }
+
+/** Select an external-ID match without changing the requested media category. */
+internal fun selectTmdbExternalId(mediaType: String, movieIds: List<Int>, tvIds: List<Int>): Int? {
+    // TMDb IDs are scoped to a media type. An ID from the opposite list must not
+    // be sent to a provider with the originally requested movie/TV type.
+    val candidates = when (TmdbService.normalizeMediaType(mediaType)) {
+        "movie" -> movieIds
+        "tv" -> tvIds
+        else -> movieIds + tvIds
+    }
+    return candidates.firstOrNull { it > 0 }
+}
+
+/** Keep the ID while removing known namespaces and any episode suffix. */
+internal fun normalizeTmdbLookupId(value: String): String =
+    value.trim()
+        .replaceFirst(Regex("^(?:tmdb|imdb|movie|series)[:/]", RegexOption.IGNORE_CASE), "")
+        .substringBefore(':')
+        .substringBefore('/')
+        .trim()
 
 internal fun buildTmdbUrl(
     endpoint: String,

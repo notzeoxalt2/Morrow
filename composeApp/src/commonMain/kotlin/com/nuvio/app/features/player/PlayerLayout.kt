@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nuvio.app.isDesktop
+import com.nuvio.app.isTv
 import nuvio.composeapp.generated.resources.Res
 import nuvio.composeapp.generated.resources.compose_player_resize_fill
 import nuvio.composeapp.generated.resources.compose_player_resize_fit
@@ -39,6 +40,24 @@ internal data class PlayerLayoutMetrics(
     companion object {
         fun fromWidth(width: Dp): PlayerLayoutMetrics =
             when {
+                isTv -> PlayerLayoutMetrics(
+                    horizontalPadding = 48.dp,
+                    verticalPadding = 32.dp,
+                    titleSize = 28.sp,
+                    episodeInfoSize = 18.sp,
+                    metadataSize = 16.sp,
+                    centerGap = 150.dp,
+                    centerLift = 24.dp,
+                    sliderBottomOffset = 34.dp,
+                    sliderTouchHeight = 48.dp,
+                    sliderScaleY = 0.78f,
+                    timeSize = 16.sp,
+                    headerIconSize = 28.dp,
+                    sideButtonPadding = 16.dp,
+                    sideIconSize = 48.dp,
+                    playButtonPadding = 22.dp,
+                    playIconSize = 64.dp,
+                )
                 width >= 1440.dp -> PlayerLayoutMetrics(
                     horizontalPadding = 28.dp,
                     verticalPadding = 24.dp,
@@ -81,17 +100,17 @@ internal data class PlayerLayoutMetrics(
                     titleSize = 22.dp.value.sp,
                     episodeInfoSize = 14.dp.value.sp,
                     metadataSize = 12.dp.value.sp,
-                    centerGap = 72.dp,
+                    centerGap = 112.dp,
                     centerLift = 14.dp,
                     sliderBottomOffset = 20.dp,
-                    sliderTouchHeight = 24.dp,
+                    sliderTouchHeight = 34.dp,
                     sliderScaleY = 0.78f,
                     timeSize = 12.dp.value.sp,
                     headerIconSize = 20.dp,
                     sideButtonPadding = 12.dp,
-                    sideIconSize = 30.dp,
+                    sideIconSize = 34.dp,
                     playButtonPadding = 15.dp,
-                    playIconSize = 38.dp,
+                    playIconSize = 46.dp,
                 )
                 else -> PlayerLayoutMetrics(
                     horizontalPadding = 20.dp,
@@ -99,17 +118,17 @@ internal data class PlayerLayoutMetrics(
                     titleSize = 18.dp.value.sp,
                     episodeInfoSize = 14.dp.value.sp,
                     metadataSize = 12.dp.value.sp,
-                    centerGap = 64.dp,
+                    centerGap = 96.dp,
                     centerLift = 10.dp,
                     sliderBottomOffset = 16.dp,
-                    sliderTouchHeight = 22.dp,
+                    sliderTouchHeight = 32.dp,
                     sliderScaleY = 0.82f,
                     timeSize = 12.dp.value.sp,
                     headerIconSize = 20.dp,
                     sideButtonPadding = 11.dp,
-                    sideIconSize = 30.dp,
+                    sideIconSize = 34.dp,
                     playButtonPadding = 14.dp,
-                    playIconSize = 40.dp,
+                    playIconSize = 46.dp,
                 )
             }
     }

@@ -48,9 +48,7 @@ internal fun BoxScope.PlayerPlaybackOverlays(
     pausedOverlayVisible: Boolean,
     activeSkipInterval: SkipInterval?,
     skipIntervalDismissed: Boolean,
-    controlsVisible: Boolean,
     onSkipInterval: (SkipInterval) -> Unit,
-    onDismissSkipInterval: () -> Unit,
     sliderEdgePadding: Dp,
     overlayBottomPadding: Dp,
     isSeries: Boolean,
@@ -131,14 +129,12 @@ internal fun BoxScope.PlayerPlaybackOverlays(
         SkipIntroButton(
             interval = if (!initialLoadCompleted || pausedOverlayVisible) null else activeSkipInterval,
             dismissed = skipIntervalDismissed,
-            controlsVisible = controlsVisible,
             onSkip = {
                 activeSkipInterval?.let(onSkipInterval)
             },
-            onDismiss = onDismissSkipInterval,
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = sliderEdgePadding, bottom = overlayBottomPadding),
+                .align(Alignment.BottomEnd)
+                .padding(end = sliderEdgePadding, bottom = overlayBottomPadding),
         )
     }
 

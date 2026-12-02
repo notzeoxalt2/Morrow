@@ -24,6 +24,9 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Rule
+import org.junit.After
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -40,6 +43,12 @@ import kotlin.test.assertTrue
 @Config(sdk = [34])
 class DownloadSubtitlesTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Before
+    fun clearFileProviderCacheBeforeTest() = clearFileProviderCache()
+
+    @After
+    fun clearFileProviderCacheAfterTest() = clearFileProviderCache()
 
     @Test
     fun backgroundDownloadSavesAddonAndStreamSubtitlesBeforeVideo(): Unit = runBlocking {
@@ -157,6 +166,10 @@ class DownloadSubtitlesTest {
 
     @Test
     fun externalPlayersReceiveReadableLocalSubtitlesWithoutAddonRequests(): Unit = runBlocking {
+        assumeTrue(
+            "AndroidX FileProvider path containment cannot be validated under Windows Robolectric",
+            File.separatorChar == '/',
+        )
         val context = RuntimeEnvironment.getApplication()
         val provider = ProviderInfo().apply {
             authority = "${context.packageName}.fileprovider"
@@ -210,4 +223,9 @@ class DownloadSubtitlesTest {
     }
 
     private val srt = "1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+
+    private fun clearFileProviderCache() {
+        val cache = FileProvider::class.java.getDeclaredField("sCache").apply { isAccessible = true }
+        (cache.get(null) as? MutableMap<*, *>)?.clear()
+    }
 }

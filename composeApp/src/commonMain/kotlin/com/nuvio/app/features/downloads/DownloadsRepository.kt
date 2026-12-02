@@ -174,7 +174,7 @@ object DownloadsRepository {
             episodeThumbnail = episodeThumbnail,
             streamTitle = stream.streamLabel,
             streamSubtitle = stream.streamSubtitle,
-            providerName = stream.addonName,
+            providerName = stream.playbackProviderName,
             providerAddonId = stream.addonId,
             sourceUrl = sourceUrl,
             sourceHeaders = sanitizeRequestHeaders(stream.behaviorHints.proxyHeaders?.request),
