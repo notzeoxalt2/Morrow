@@ -1,6 +1,8 @@
 /* __NUVIO_PLAYER_FONT_FACES__ */
 
 :root {
+  /* One font stack for the whole player UI. Netflix Sans is used only if it is installed. */
+  --player-font: "Netflix Sans", "Helvetica Neue", "Segoe UI", Roboto, Arial, sans-serif;
   --hp: 20px;
   --vp: 16px;
   --title: 18px;
@@ -124,7 +126,7 @@ body {
   overflow: hidden;
   background: transparent;
   color: var(--theme-control-foreground);
-  font-family: "Nuvio JetBrains Sans", "JetBrains Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: var(--player-font);
   letter-spacing: 0;
   user-select: none;
 }
@@ -3418,7 +3420,7 @@ svg {
    block last so it overrides legacy responsive rules. */
 @media (min-width: 761px) {
   body {
-    font-family: "Netflix Sans", "Helvetica Neue", Arial, sans-serif;
+    font-family: var(--player-font);
   }
 
   .content {
@@ -4169,7 +4171,7 @@ svg {
   bottom: 0;
   box-sizing: border-box;
   color: #fff;
-  font-family: "Netflix Sans", "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--player-font);
   background: #262626;
   opacity: 0;
   transform: translateY(6px);
@@ -4595,3 +4597,130 @@ svg {
 .hp-speed-label { font-size: clamp(14px, 1.15vw, 22px); }
 .hp-next-title { font-size: clamp(15px, 1.2vw, 23px); }
 .hp-next-description, .hp-ep-overview { font-size: clamp(14px, 1.2vw, 22px); }
+
+/* Same font everywhere in the player (form controls don't inherit it by default). */
+button, input, select, textarea { font-family: inherit; }
+
+/* Hover popovers: air date as a small grey line, description only when there is one. */
+.hp-ep-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.hp-ep-date {
+  color: #a3a3a3;
+  font-size: clamp(12px, .85vw, 15px);
+  font-weight: 400;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hp-tracks-footer {
+  display: flex;
+  justify-content: flex-end;
+  border-top: 1px solid #4d4d4d;
+  margin: 0 calc(-1 * clamp(14px, 1.2vw, 22px));
+  padding: 10px clamp(14px, 1.2vw, 22px);
+}
+.hp-link {
+  padding: 4px 2px !important;
+  color: #b3b3b3 !important;
+  font-size: clamp(13px, .95vw, 17px);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.hp-link:hover { color: #fff !important; }
+
+/* ===== Subtitle appearance (Netflix-like): preview, style cards, size ===== */
+.sub-appearance { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; }
+.sub-preview {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  min-height: 150px;
+  padding: 18px 16px 22px;
+  border-radius: 4px;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 30% 25%, rgba(120, 120, 120, .35), transparent 60%),
+    linear-gradient(160deg, #3a3a3a 0%, #1c1c1c 55%, #0b0b0b 100%);
+}
+.sub-preview-text {
+  max-width: 100%;
+  text-align: center;
+  line-height: 1.25;
+  white-space: normal;
+}
+.sub-section-title {
+  margin-top: 6px;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+}
+.sub-more-title { margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, .14); }
+.sub-preset-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 10px;
+}
+.sub-preset-row.disabled { opacity: .42; }
+.sub-preset {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 6px;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #b3b3b3;
+  cursor: pointer;
+}
+.sub-preset:hover:not(:disabled) { color: #fff; border-color: rgba(255, 255, 255, .35); }
+.sub-preset.selected { color: #fff; border-color: #fff; }
+.sub-preset:disabled { cursor: default; }
+.sub-preset-sample {
+  display: grid;
+  place-items: center;
+  height: 58px;
+  border-radius: 2px;
+  background: linear-gradient(160deg, #4a4a4a, #161616);
+}
+.sub-preset-label { font-size: 13px; font-weight: 600; text-align: center; }
+.sub-size-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.sub-size {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 96px;
+  padding: 10px 16px;
+  border: 1px solid rgba(255, 255, 255, .3);
+  border-radius: 4px;
+  background: transparent;
+  color: #b3b3b3;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sub-size:hover { color: #fff; border-color: rgba(255, 255, 255, .6); }
+.sub-size.selected { color: #000; background: #fff; border-color: #fff; }
+.sub-size-sample { font-weight: 700; line-height: 1; }
+
+/* Netflix-dark look for the rest of the subtitle style controls. */
+.combined-tracks-modal .style-label { color: #e5e5e5; }
+.combined-tracks-modal .stepper-value { border-radius: 4px; background: #2a2a2a; }
+.combined-tracks-modal .round-step { border-radius: 4px; background: #2a2a2a; }
+.combined-tracks-modal .round-step:hover:not(:disabled) { background: #3a3a3a; }
+.combined-tracks-modal .style-panel .panel-button { border-radius: 4px; background: #2a2a2a; border-color: rgba(255, 255, 255, .18); color: #e5e5e5; }
+.combined-tracks-modal .style-panel .panel-button.primary { background: #fff; color: #000; border-color: #fff; }
+
+/* Subtitle appearance opened on its own page (from the Audio & Subtitles popover). */
+.combined-tracks-modal.appearance-only .combined-audio-rail,
+.combined-tracks-modal.appearance-only .subtitle-language-rail,
+.combined-tracks-modal.appearance-only .subtitle-options-rail,
+.combined-tracks-modal.appearance-only #subtitleStyleRailTitle { display: none !important; }
+.combined-tracks-modal.appearance-only .subtitle-rails.style-visible { grid-template-columns: minmax(0, 1fr); }
+.combined-tracks-modal.appearance-only .track-panel { width: min(720px, calc(100vw - 80px)) !important; }
+.combined-tracks-modal.appearance-only #subtitlePanelTitle { display: block; padding-bottom: 0; }
+.combined-tracks-modal.appearance-only .combined-tracks-header { justify-content: space-between; margin-bottom: 16px; }
+.combined-tracks-modal.appearance-only #trackSettingsButton { font-size: 14px; text-decoration: none; padding: 8px 16px; border: 1px solid rgba(255, 255, 255, .3); border-radius: 4px; }
+.combined-tracks-modal.appearance-only .style-panel { max-height: calc(100vh - 220px); }
+.combined-tracks-modal.appearance-only .sub-preview { min-height: 190px; }

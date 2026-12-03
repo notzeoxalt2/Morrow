@@ -1024,6 +1024,10 @@ const openPlayerModal = modal => {
     }
   }
   if (modal === "subtitles") {
+    // Leaving the stand-alone appearance page: back to the normal Audio & Subtitles layout.
+    if (subtitleModal.classList.contains("appearance-only")) {
+      subtitleModal.classList.remove("appearance-only", "show-track-settings");
+    }
     resetSubtitleSelectionState();
   }
   renderActiveModal();
@@ -1420,6 +1424,160 @@ const renderSubtitleStylePanel = () => {
   renderSwatches(subtitleColorSwatches, state.subtitleColorSwatches, style.textColor, "subtitleTextColor");
   renderSwatches(outlineColorSwatches, state.subtitleOutlineColorSwatches, style.outlineColor, "subtitleOutlineColor");
   renderAutoSyncCues();
+  renderSubtitleAppearance(style, customStylingEnabled);
+};
+
+// ----- Subtitle appearance (preview, style presets, size) -----
+// Presets only use values the existing commands can set: text colour (from the colour
+// swatches), text opacity, bold, outline on/off and outline colour. There is no command
+// for a drop shadow or a background box, so those looks are left out.
+const SUBTITLE_PRESETS = [
+  { id: "default", label: "Default", text: "#FFFFFF", bold: false, outline: true, outlineColor: "#000000", opacity: 100 },
+  { id: "bold", label: "Bold", text: "#FFFFFF", bold: true, outline: true, outlineColor: "#000000", opacity: 100 },
+  { id: "yellow", label: "Yellow", text: "#FFD700", bold: false, outline: true, outlineColor: "#000000", opacity: 100 },
+  { id: "plain", label: "No outline", text: "#FFFFFF", bold: false, outline: false, outlineColor: "#000000", opacity: 100 },
+];
+const SUBTITLE_SIZES = [
+  { label: "Small", sp: 14 },
+  { label: "Medium", sp: 18 },
+  { label: "Large", sp: 24 },
+];
+const subtitlePresetRow = document.getElementById("subtitlePresetRow");
+const subtitleSizeRow = document.getElementById("subtitleSizeRow");
+const subtitleAppearance = document.getElementById("subtitleAppearance");
+const subtitlePreviewText = document.getElementById("subtitlePreviewText");
+let subtitlePresetRunId = 0;
+
+const subtitleTextAlphaPercent = style => Math.round((parseArgb(style.textColor).alpha / 255) * 100);
+
+const subtitleOutlineShadow = (color, px) => {
+  const offsets = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
+  return offsets.map(([x, y]) => `${x * px}px ${y * px}px 0 ${color}`).join(", ");
+};
+
+const applySubtitleLook = (element, look, fontPx) => {
+  const text = parseArgb(look.textColor);
+  element.style.color = text.css;
+  element.style.fontWeight = look.bold ? "700" : "500";
+  element.style.textShadow = look.outlineEnabled
+    ? subtitleOutlineShadow(parseArgb(look.outlineColor).css, Math.max(1, Math.round(fontPx / 14)))
+    : "none";
+  element.style.fontSize = `${fontPx}px`;
+};
+
+const presetLook = preset => ({
+  textColor: `#${Math.round(preset.opacity * 2.55).toString(16).padStart(2, "0")}${preset.text.slice(1)}`,
+  bold: preset.bold,
+  outlineEnabled: preset.outline,
+  outlineColor: `#FF${preset.outlineColor.slice(1)}`,
+});
+
+const presetMatches = (preset, style) =>
+  sameRgb(style.textColor, preset.text) &&
+  Math.abs(subtitleTextAlphaPercent(style) - preset.opacity) <= 2 &&
+  Boolean(style.bold) === preset.bold &&
+  Boolean(style.outlineEnabled) === preset.outline &&
+  (!preset.outline || sameRgb(style.outlineColor, preset.outlineColor));
+
+const swatchIndex = (swatches, color) =>
+  (Array.isArray(swatches) ? swatches : []).findIndex(swatch => sameRgb(swatch, color));
+
+// Each command changes one value on the native side, so the steps run one at a time and
+// each waits for the new value to come back before the next one is sent.
+const runSubtitleSteps = async steps => {
+  const runId = ++subtitlePresetRunId;
+  for (const step of steps) {
+    if (runId !== subtitlePresetRunId) return;
+    if (step.done()) continue;
+    step.run();
+    const startedAt = performance.now();
+    while (!step.done() && performance.now() - startedAt < 1200) {
+      await new Promise(resolve => window.setTimeout(resolve, 40));
+      if (runId !== subtitlePresetRunId) return;
+    }
+  }
+};
+
+const applySubtitlePreset = preset => {
+  const textIndex = swatchIndex(state.subtitleColorSwatches, preset.text);
+  const outlineIndex = swatchIndex(state.subtitleOutlineColorSwatches, preset.outlineColor);
+  const style = () => state.subtitleStyle || {};
+  runSubtitleSteps([
+    { done: () => sameRgb(style().textColor, preset.text), run: () => send("subtitleTextColor", textIndex) },
+    { done: () => Math.abs(subtitleTextAlphaPercent(style()) - preset.opacity) <= 2, run: () => send("subtitleTextOpacity", preset.opacity) },
+    { done: () => Boolean(style().bold) === preset.bold, run: () => send("subtitleBoldToggle", 0) },
+    preset.outline
+      ? {
+          done: () => Boolean(style().outlineEnabled) && sameRgb(style().outlineColor, preset.outlineColor),
+          run: () => send("subtitleOutlineColor", outlineIndex),
+        }
+      : { done: () => !style().outlineEnabled, run: () => send("subtitleOutlineToggle", 0) },
+  ]);
+};
+
+const renderSubtitleAppearance = (style, customStylingEnabled) => {
+  if (!subtitleAppearance) return;
+  const fontSize = Number(style.fontSizeSp) || 18;
+  applySubtitleLook(subtitlePreviewText, style, Math.round(fontSize * 1.25));
+
+  subtitlePresetRow.textContent = "";
+  subtitlePresetRow.classList.toggle("disabled", !customStylingEnabled);
+  SUBTITLE_PRESETS.forEach(preset => {
+    if (swatchIndex(state.subtitleColorSwatches, preset.text) < 0) return;
+    if (preset.outline && swatchIndex(state.subtitleOutlineColorSwatches, preset.outlineColor) < 0) return;
+    const selected = presetMatches(preset, style);
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `sub-preset${selected ? " selected" : ""}`;
+    card.setAttribute("role", "radio");
+    card.setAttribute("aria-checked", selected ? "true" : "false");
+    card.disabled = !customStylingEnabled;
+    const sample = document.createElement("span");
+    sample.className = "sub-preset-sample";
+    const sampleText = document.createElement("span");
+    sampleText.textContent = "Aa";
+    applySubtitleLook(sampleText, presetLook(preset), 24);
+    sample.appendChild(sampleText);
+    card.appendChild(sample);
+    const label = document.createElement("span");
+    label.className = "sub-preset-label";
+    label.textContent = preset.label;
+    card.appendChild(label);
+    card.addEventListener("click", event => {
+      event.stopPropagation();
+      subtitlePresetRow.querySelectorAll(".sub-preset.selected").forEach(other => other.classList.remove("selected"));
+      card.classList.add("selected");
+      applySubtitlePreset(preset);
+    });
+    subtitlePresetRow.appendChild(card);
+  });
+
+  subtitleSizeRow.textContent = "";
+  SUBTITLE_SIZES.forEach(size => {
+    const selected = fontSize === size.sp;
+    const option = document.createElement("button");
+    option.type = "button";
+    option.className = `sub-size${selected ? " selected" : ""}`;
+    option.setAttribute("role", "radio");
+    option.setAttribute("aria-checked", selected ? "true" : "false");
+    const sample = document.createElement("span");
+    sample.className = "sub-size-sample";
+    sample.textContent = "Aa";
+    sample.style.fontSize = `${Math.round(size.sp * 0.9)}px`;
+    option.appendChild(sample);
+    const label = document.createElement("span");
+    label.textContent = size.label;
+    option.appendChild(label);
+    option.addEventListener("click", event => {
+      event.stopPropagation();
+      const current = Number((state.subtitleStyle || {}).fontSizeSp) || 18;
+      if (current === size.sp) return;
+      subtitleSizeRow.querySelectorAll(".sub-size.selected").forEach(other => other.classList.remove("selected"));
+      option.classList.add("selected");
+      send("subtitleFontSizeDelta", size.sp - current);
+    });
+    subtitleSizeRow.appendChild(option);
+  });
 };
 
 const renderSubtitleModal = () => {
@@ -1429,6 +1587,10 @@ const renderSubtitleModal = () => {
   subtitleOptionsRailTitle.textContent = state.subtitlesPanelTitle || "Subtitles";
   subtitleStyleRailTitle.textContent = state.subtitleStyleTabLabel || "Style";
   renderSubtitleSelectionRails();
+  const appearanceOnly = subtitleModal.classList.contains("appearance-only");
+  const settingsButton = document.getElementById("trackSettingsButton");
+  if (appearanceOnly) subtitlePanelTitle.textContent = "Subtitle appearance";
+  if (settingsButton) settingsButton.textContent = appearanceOnly ? (state.panelCloseLabel || "Done") : "Subtitle settings";
 };
 
 const normalizeItems = items =>
@@ -2756,6 +2918,7 @@ document.querySelectorAll("[data-command]").forEach(button => {
     }
     noteChromeActivity(true);
     const command = button.dataset.command;
+    if (window.__morrowHoverPopovers?.handleButtonClick(command, event)) return;
     if (command === "toggle") {
       if (event.detail !== 0 && suppressNextPointerToggleClick) {
         suppressNextPointerToggleClick = false;
@@ -3058,7 +3221,7 @@ const showSeekUnsupportedNotice = () => {
     notice.id = "seekUnsupportedNotice";
     notice.style.cssText = "position:fixed;left:50%;bottom:120px;transform:translateX(-50%);" +
       "background:rgba(20,20,20,.92);color:#fff;padding:12px 18px;border-radius:8px;" +
-      "font:600 15px/1.35 system-ui,sans-serif;z-index:9999;pointer-events:none;" +
+      "font:600 15px/1.35 var(--player-font, system-ui, sans-serif);z-index:9999;pointer-events:none;" +
       "border:1px solid rgba(255,255,255,.25);max-width:80vw;text-align:center;transition:opacity .3s";
     document.body.appendChild(notice);
   }
@@ -3887,8 +4050,10 @@ document.addEventListener("keydown", event => {
 // Everything is driven from the existing `state` fields and the existing `send` commands.
 window.__morrowHoverPopovers = (() => {
   const desktopQuery = window.matchMedia ? window.matchMedia("(min-width: 1001px)") : null;
-  const OPEN_DELAY_MS = 150;
-  const SWITCH_DELAY_MS = 60;
+  // Open only after the pointer rests on a button, so sliding along the bar
+  // doesn't pop panels open one after another. Volume is a small box, so it's quicker.
+  const OPEN_DELAY_MS = 450;
+  const VOLUME_OPEN_DELAY_MS = 200;
   const CLOSE_DELAY_MS = 300;
   const KEEP_ALIVE_MS = 1000;
   const EDGE_MARGIN_PX = 16;
@@ -3914,6 +4079,15 @@ window.__morrowHoverPopovers = (() => {
   let volumeSendAt = 0;
   let episodeSeasonView = null;
   let showSeasonList = false;
+  // A popover opened (or kept) by a click stays until the user clicks outside it,
+  // clicks its button again or presses Esc.
+  let pinned = false;
+  const kindForCommand = {
+    subtitles: "subtitles",
+    speed: "speed",
+    episodes: "episodes",
+    playNextEpisode: "next",
+  };
 
   const isDesktop = () => Boolean(desktopQuery && desktopQuery.matches);
 
@@ -3962,7 +4136,7 @@ window.__morrowHoverPopovers = (() => {
     });
     pop.addEventListener("pointerleave", event => {
       if (event.pointerType && event.pointerType !== "mouse") return;
-      if (volumeDragging) return;
+      if (volumeDragging || pinned) return;
       scheduleClose();
     });
     // Keep clicks inside the panel from reaching the player (play/pause, chrome toggle).
@@ -4154,6 +4328,17 @@ window.__morrowHoverPopovers = (() => {
     subCol.appendChild(subList);
     grid.appendChild(subCol);
     pop.appendChild(grid);
+    const footer = el("div", "hp-tracks-footer");
+    const appearance = el("button", "hp-link", state.subtitleStyleTabLabel && state.subtitleStyleTabLabel !== "Style"
+      ? state.subtitleStyleTabLabel
+      : "Subtitle appearance");
+    appearance.type = "button";
+    appearance.addEventListener("click", event => {
+      event.stopPropagation();
+      openSubtitleAppearance();
+    });
+    footer.appendChild(appearance);
+    pop.appendChild(footer);
     window.requestAnimationFrame(() => {
       pop.querySelectorAll(".hp-list").forEach(list => {
         const current = list.querySelector(".hp-row.selected");
@@ -4374,7 +4559,14 @@ window.__morrowHoverPopovers = (() => {
       thumb.appendChild(badge);
       detail.appendChild(thumb);
       const overview = String(item.overview || "").trim();
-      detail.appendChild(el("p", `hp-ep-overview${blurred ? " blurred" : ""}`, overview || item.released || ""));
+      const released = String(item.released || "").trim();
+      const copy = el("div", "hp-ep-copy");
+      // Only a real description goes in the big text; the air date is a small grey line.
+      if (overview && overview !== released) {
+        copy.appendChild(el("p", `hp-ep-overview${blurred ? " blurred" : ""}`, overview));
+      }
+      if (released) copy.appendChild(el("span", "hp-ep-date", released));
+      detail.appendChild(copy);
       row.appendChild(detail);
 
       row.addEventListener("click", event => {
@@ -4507,13 +4699,17 @@ window.__morrowHoverPopovers = (() => {
     }, KEEP_ALIVE_MS);
   };
 
-  const close = (immediate = false) => {
-    window.clearTimeout(openTimer);
+  // keepPending: the timed close of one panel must not cancel the dwell on another button.
+  const close = (immediate = false, keepPending = false) => {
+    if (!keepPending) {
+      window.clearTimeout(openTimer);
+      openTimer = 0;
+      pendingKind = "";
+    }
     window.clearTimeout(closeTimer);
-    openTimer = 0;
     closeTimer = 0;
-    pendingKind = "";
     volumeDragging = false;
+    pinned = false;
     const kind = openKind;
     if (!kind) return;
     openKind = "";
@@ -4535,29 +4731,35 @@ window.__morrowHoverPopovers = (() => {
   };
 
   const scheduleOpen = kind => {
-    window.clearTimeout(closeTimer);
-    closeTimer = 0;
-    if (openKind === kind) return;
+    if (pinned) return;
+    if (openKind === kind) {
+      window.clearTimeout(closeTimer);
+      closeTimer = 0;
+      return;
+    }
     if (pendingKind === kind && openTimer) return;
     window.clearTimeout(openTimer);
     pendingKind = kind;
-    openTimer = window.setTimeout(() => open(kind), openKind ? SWITCH_DELAY_MS : OPEN_DELAY_MS);
+    // Every button needs the same dwell, even when another panel is already open.
+    openTimer = window.setTimeout(() => open(kind), kind === "volume" ? VOLUME_OPEN_DELAY_MS : OPEN_DELAY_MS);
   };
 
   const scheduleClose = () => {
     window.clearTimeout(openTimer);
     openTimer = 0;
     pendingKind = "";
-    if (!openKind) return;
+    if (!openKind || pinned) return;
     window.clearTimeout(closeTimer);
-    closeTimer = window.setTimeout(() => close(false), CLOSE_DELAY_MS);
+    closeTimer = window.setTimeout(() => close(false, true), CLOSE_DELAY_MS);
   };
 
   Object.entries(anchors).forEach(([kind, anchor]) => {
     if (!anchor) return;
     anchor.addEventListener("pointerenter", event => {
       if (event.pointerType && event.pointerType !== "mouse") return;
-      if (!canShow()) return;
+      // Checked again when the dwell ends (open() bails if the bar is hidden by then),
+      // so a pointer that lands while the controls are fading back in still counts.
+      if (!isDesktop()) return;
       scheduleOpen(kind);
     });
     anchor.addEventListener("pointerleave", event => {
@@ -4565,16 +4767,55 @@ window.__morrowHoverPopovers = (() => {
       if (volumeDragging) return;
       scheduleClose();
     });
-    // The click keeps its old job (mute / open the full panel / play next). Panels that
-    // the click replaces with a modal close right away; the volume box stays open.
-    anchor.addEventListener("click", () => {
-      if (kind === "volume") {
-        window.requestAnimationFrame(paintVolume);
-        return;
-      }
-      close(true);
-    });
+    // Volume keeps its click job (mute); its box stays open and follows the new level.
+    // The other buttons' clicks are routed through handleButtonClick below.
+    if (kind === "volume") {
+      anchor.addEventListener("click", () => window.requestAnimationFrame(paintVolume));
+    }
   });
+
+  // A pinned popover closes when the user presses anywhere outside it and its button.
+  document.addEventListener("pointerdown", event => {
+    if (!openKind || !pinned) return;
+    const target = event.target;
+    if (popovers[openKind]?.contains(target)) return;
+    if (anchors[openKind]?.contains(target)) return;
+    close(false);
+  }, true);
+
+  // Mouse clicks on Episodes, Audio & Subtitles, Speed and Next Episode open (and pin) the
+  // same popover the hover shows; clicking again closes it. Returns false when the popover
+  // can't be used (narrow window, keyboard activation, PiP...), so the old modal opens.
+  const handleButtonClick = (command, event) => {
+    const kind = kindForCommand[command];
+    if (!kind || !isDesktop()) return false;
+    if (event && event.detail === 0) return false;
+    if (openKind === kind) {
+      if (pinned) {
+        close(false);
+      } else {
+        pinned = true;
+        window.clearTimeout(closeTimer);
+        closeTimer = 0;
+      }
+      return true;
+    }
+    window.clearTimeout(openTimer);
+    openTimer = 0;
+    pendingKind = "";
+    open(kind);
+    if (openKind !== kind) return false;
+    pinned = true;
+    return true;
+  };
+
+  // Subtitle appearance lives in the existing subtitle modal; open it on its own page.
+  const openSubtitleAppearance = () => {
+    close(true);
+    openPlayerModal("subtitles");
+    subtitleModal.classList.add("show-track-settings", "appearance-only");
+    renderSubtitleModal();
+  };
 
   window.addEventListener("resize", () => close(true));
   window.addEventListener("blur", () => {
@@ -4587,6 +4828,7 @@ window.__morrowHoverPopovers = (() => {
   return {
     isOpen: () => Boolean(openKind),
     close,
+    handleButtonClick,
     syncVolume: () => {
       if (openKind === "volume" && !volumeDragging) paintVolume();
     },
@@ -4610,4 +4852,12 @@ focusShortcutRoot();
 render();
 send("controlsReady", 0);
 
- document.getElementById("trackSettingsButton").addEventListener("click", event => { event.stopPropagation(); subtitleModal.classList.toggle("show-track-settings"); renderSubtitleModal(); });
+ document.getElementById("trackSettingsButton").addEventListener("click", event => {
+  event.stopPropagation();
+  if (subtitleModal.classList.contains("appearance-only")) {
+    closePlayerModal(true);
+    return;
+  }
+  subtitleModal.classList.toggle("show-track-settings");
+  renderSubtitleModal();
+});
