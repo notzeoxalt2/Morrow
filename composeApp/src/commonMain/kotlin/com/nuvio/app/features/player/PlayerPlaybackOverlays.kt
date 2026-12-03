@@ -127,7 +127,8 @@ internal fun BoxScope.PlayerPlaybackOverlays(
 
     if (!playerControlsLocked) {
         SkipIntroButton(
-            interval = if (!initialLoadCompleted || pausedOverlayVisible) null else activeSkipInterval,
+            // Hidden while the Next Episode card is up (same spot; Netflix shows only Next Episode).
+            interval = if (!initialLoadCompleted || pausedOverlayVisible || (isSeries && showNextEpisodeCard)) null else activeSkipInterval,
             dismissed = skipIntervalDismissed,
             onSkip = {
                 activeSkipInterval?.let(onSkipInterval)

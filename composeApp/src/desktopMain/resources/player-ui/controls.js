@@ -2167,7 +2167,8 @@ const syncSkipPromptPlacement = showSkip => {
 const renderNativePlaybackPrompts = () => {
   // The prompt remains available throughout the interval and disappears on
   // dismissal or when playback leaves that interval.
-  const showSkip = Boolean(state.skipPromptVisible && !state.skipPromptDismissed);
+  // Like Netflix: once "Next Episode" is up (credits), it replaces Skip Outro/Credits.
+  const showSkip = Boolean(state.skipPromptVisible && !state.skipPromptDismissed && !state.nextEpisodeVisible);
   skipPromptLabel.textContent = state.skipPromptLabel || "Skip";
   skipPrompt.setAttribute("aria-label", state.skipPromptLabel || "Skip");
   skipPrompt.setAttribute("aria-hidden", showSkip ? "false" : "true");
@@ -3118,8 +3119,11 @@ window.playerUpdate = update => {
     } else if (sinceSeek > 6000 && !seekLoading && !update.paused &&
         Math.abs(positionMs - pendingSeekTargetMs) > 15000) {
       // Playing normally but nowhere near the target: the host doesn't support seeking.
+      // Morrow switches to another copy that can skip and starts it at the target.
+      const failedTarget = pendingSeekTargetMs;
       pendingSeekTargetMs = null;
       showSeekUnsupportedNotice();
+      send("seekUnsupported", failedTarget);
     } else {
       positionMs = pendingSeekTargetMs;
     }
