@@ -332,7 +332,14 @@ object HomeRepository {
         val nextState = HomeUiState(
             isLoading = isLoading,
             heroItems = heroItems,
-            sections = personalSections + sections,
+            // Morrow's own rows replace the plain TMDB catalog rows once they're ready.
+            sections = personalSections + if (personalSections.isEmpty()) sections else sections.filterNot { section ->
+                listOf("tmdb", "the movie database", "aiometadata", "aio metadata", "cinemeta").any { name ->
+                    section.addonName.contains(name, ignoreCase = true) ||
+                        section.subtitle.contains(name, ignoreCase = true) ||
+                        section.title.contains(name, ignoreCase = true)
+                }
+            },
             errorMessage = if (sections.isEmpty()) lastErrorMessage else null,
         )
         if (_uiState.value != nextState) _uiState.value = nextState
