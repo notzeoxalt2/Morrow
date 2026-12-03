@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -117,7 +118,23 @@ actual object PluginRepository {
         state.repositories.filter { repo ->
             repo.isRefreshing || repo.scraperCount <= 0 || state.scrapers.none { s -> s.repositoryUrl == repo.manifestUrl } || shouldRefreshRepository(repo, state.scrapers, nowEpochMs)
         }.forEach { repo ->
-            refreshRepositoryInternal(repo.manifestUrl, pushAfterRefresh = false, ensureInitialized = false)
+            val hasInstalled = state.scrapers.any { it.repositoryUrl.equals(repo.manifestUrl, ignoreCase = true) }
+            if (!hasInstalled) {
+                // Nothing installed yet: seed from the built-in snapshot right away.
+                refreshRepositoryInternal(repo.manifestUrl, pushAfterRefresh = false, ensureInitialized = false)
+            } else {
+                // Faster fresh start: providers already work, so let the first stream search have
+                // the connection; update in the background once it settles (or after ~25 s).
+                scope.launch {
+                    val streams = com.nuvio.app.features.streams.StreamsRepository.uiState
+                    kotlinx.coroutines.withTimeoutOrNull(25_000L) {
+                        // If a search starts in the first few seconds, wait for it to finish.
+                        val started = kotlinx.coroutines.withTimeoutOrNull(8_000L) { streams.first { it.isAnyLoading } }
+                        if (started != null) streams.first { !it.isAnyLoading }
+                    }
+                    refreshRepositoryInternal(repo.manifestUrl, pushAfterRefresh = false, ensureInitialized = false)
+                }
+            }
         }
     }
 
