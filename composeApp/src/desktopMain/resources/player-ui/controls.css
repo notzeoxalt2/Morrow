@@ -3889,8 +3889,30 @@ svg {
   .progress > .metadata { bottom: 26px; width: min(40vw, 640px); }
   .progress > .metadata .title { font-size: clamp(18px, 1.15vw, 22px); font-weight: 700; }
   .progress > .metadata .episode { font-size: clamp(18px, 1.15vw, 22px); color: #fff; font-weight: 400; }
-  .header-button { width: 56px; height: 56px; }
-  .header-button svg { width: 38px; height: 38px; }
+  .header-button { width: 60px; height: 60px; }
+  .header-button svg { width: 42px; height: 42px; }
+  /* Netflix: icons are big and bold, and the picture darkens strongly behind the controls,
+     so they read on bright scenes. */
+  .action-row .action,
+  .transport-controls .volume-button { width: 64px; height: 64px; min-width: 64px; min-height: 64px; }
+  .action-row .action svg,
+  .transport-controls .volume-button svg { width: 48px; height: 48px; }
+  .top-gradient {
+    height: 22vh;
+    background: linear-gradient(to bottom, rgba(0, 0, 0, .75) 0%, rgba(0, 0, 0, .35) 55%, rgba(0, 0, 0, 0) 100%);
+  }
+  .bottom-gradient {
+    height: 38vh;
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, .45) 45%, rgba(0, 0, 0, .9) 100%);
+  }
+  .progress > .metadata .title,
+  .progress > .metadata .episode { text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
+  /* Solid, bright icons like Netflix (thin outlines read as see-through on bright frames). */
+  .action-row .action, .transport-controls .volume-button, .header-button { color: #fff; opacity: 1; }
+  .action-row .action svg,
+  .transport-controls svg,
+  .header-button svg { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .55)); }
+  .seek-row .time-label { color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
 }
 @media (min-width: 761px) {
   .seek-row { gap: 20px; }
