@@ -307,19 +307,21 @@ internal fun List<PluginScraper>.toPluginProviderGroups(
 // the first batch on the streams screen; "Load more providers" walks the same order 12 at a time.
 private val movieProviderRanking = listOf(
     // First batch (best 12)
-    "4khdhub", "moviebox", "vidbolt", "movy", "bingr", "movieshunt", "yupflix", "zxcstream",
+    "4khdhub", "vidnest", "vidrift", "movy", "bingr", "movieshunt", "yupflix", "zxcstream",
     "hdhub4u-v2", "vidlink", "punkflix", "castle",
     // Next
-    "desiflix", "vidup", "play4u", "framextv", "vidsrcbuzz", "nxsha", "xpass", "vegamovies",
+    "movies4u", "desiflix", "vidup", "play4u", "framextv", "vidsrcbuzz", "nxsha", "xpass", "vegamovies",
     "mallumv", "dudefilms", "moviesdrive", "kisskh",
     "dramachi", "cinemabz", "worldfree4u", "moviesmod-v2", "bollyflix", "purstream", "movix", "rivo",
-    "vidnest", "fibwatch", "netmirror", "onlykdrama", "kissasian", "vidrift", "frembed", "moonflix",
+    "lookmovie", "fibwatch", "netmirror", "onlykdrama", "kissasian", "frembed", "moonflix",
     "hdhub4u",
+    // Returned nothing on six test titles from a PK connection (2026-12-04): end of the ranked list.
+    "moviebox", "vidbolt",
 )
 
 /** Slow hosts and rarely-returning providers: always last. */
 private val movieProvidersLast = setOf(
-    "allmovieland", "hdtoday", "desicinemas", "devideosrc", "lookmovie", "streamingunity",
+    "allmovieland", "hdtoday", "desicinemas", "devideosrc", "streamingunity", "vidspark", "hdmovie2",
     "cloudypk", "q62", "movieblast", "downloadhub",
     // Foreign-language sources: only via "Load more", after English and Hindi ones.
     "kkphim", "moflix", "filmpalast", "cinecalidad", "pelispedia", "cuevana3",
