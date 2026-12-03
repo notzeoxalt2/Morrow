@@ -273,3 +273,10 @@ internal fun StreamItem.isKnownUnseekable(): Boolean =
     behaviorHints.seekable == false ||
         playableDirectUrl?.let { url -> noRangeHosts.any { url.contains(it, ignoreCase = true) } } == true ||
         noSeekLabel.containsMatchIn(listOfNotNull(name, title, description).joinToString(" "))
+
+/** True when [url] (or a proxy URL wrapping it) is on a host known to ignore byte ranges. */
+internal fun isKnownUnseekableUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    // Host names survive URL-encoding (only dots/letters), so this also matches proxy-wrapped URLs.
+    return noRangeHosts.any { url.contains(it, ignoreCase = true) }
+}

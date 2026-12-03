@@ -1,6 +1,8 @@
 package com.nuvio.app.features.player
 
 import com.nuvio.app.core.ui.NuvioToastController
+import com.nuvio.app.features.streams.isKnownUnseekable
+import com.nuvio.app.features.streams.isKnownUnseekableUrl
 import com.nuvio.app.features.debrid.DirectDebridPlayableResult
 import com.nuvio.app.features.debrid.DirectDebridPlaybackResolver
 import com.nuvio.app.features.debrid.toastMessage
@@ -534,4 +536,51 @@ private fun PlayerScreenRuntime.saveDirectStreamForReuse(
         streamType = stream.streamType,
         contentLanguage = contentLanguage,
     )
+}
+
+/**
+ * Seek target on the current stream, or — when the current link can't skip ahead (its host ignores
+ * byte ranges) — switch to the best other copy of the same title that can, starting right at
+ * [targetMs]. Returns true when it switched.
+ */
+internal fun PlayerScreenRuntime.seekOrSwitchForSeek(targetMs: Long, force: Boolean = false): Boolean {
+    val current = playbackSnapshot.positionMs
+    val farJump = kotlin.math.abs(targetMs - current) > 30_000L
+    if (!force && !(farJump && isKnownUnseekableUrl(activeSourceUrl))) return false
+    val activeUrl = activeSourceUrl
+    val candidates = (sourceStreamsState.groups.flatMap { it.streams } +
+        com.nuvio.app.features.streams.StreamsRepository.uiState.value.groups.flatMap { it.streams })
+        .asSequence()
+        .filter { it.playableDirectUrl != null && !it.isKnownUnseekable() }
+        .filter { stream ->
+            val url = stream.playableDirectUrl!!
+            activeUrl == null || (!activeUrl.contains(url) && url != activeUrl)
+        }
+        .distinctBy { it.playableDirectUrl }
+        .toList()
+    // Prefer verified links, then 1080p+ (lists are already best-first per provider).
+    val best = candidates.sortedWith(
+        compareBy<StreamItem>(
+            { if (it.behaviorHints.morrowCheck.equals("ok", true)) 0 else 1 },
+            { if (com.nuvio.app.features.streams.streamQualityRank(it) >= 1080) 0 else 1 },
+        ),
+    ).firstOrNull()
+    if (best == null) {
+        activeVideoId?.let { vid ->
+            PlayerStreamsRepository.loadSources(
+                type = contentType ?: parentMetaType,
+                videoId = vid,
+                season = activeSeasonNumber,
+                episode = activeEpisodeNumber,
+                title = title,
+            )
+        }
+        NuvioToastController.show("This source can't skip ahead. Looking for one that can\u2026")
+        return false
+    }
+    switchToSource(best)
+    activeInitialPositionMs = targetMs.coerceAtLeast(0L)
+    activeInitialProgressFraction = null
+    NuvioToastController.show("Jumped using ${best.playbackProviderName}: this source can skip ahead")
+    return true
 }

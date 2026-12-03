@@ -833,9 +833,11 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
             },
             onScrubFinished = { positionMs ->
                 pinScrubTarget(positionMs)
-                playerController?.seekTo(positionMs)
-                showOptimisticSeekPosition(positionMs)
-                scheduleProgressSyncAfterSeek()
+                if (!seekOrSwitchForSeek(positionMs)) {
+                    playerController?.seekTo(positionMs)
+                    showOptimisticSeekPosition(positionMs)
+                    scheduleProgressSyncAfterSeek()
+                }
             },
             horizontalSafePadding = horizontalSafePadding,
             modifier = Modifier.fillMaxSize(),
@@ -990,6 +992,9 @@ private fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: D
         playerControlsLog.d { "event type=$type value=$value ${playerControlLogContext()}" }
     }
     when (type) {
+        "seekUnsupported" -> {
+            seekOrSwitchForSeek(value.toLong(), force = true)
+        }
         "cursorActivity" -> {
             if (!playerControlsLocked) {
                 controlsVisible = true
@@ -1362,6 +1367,7 @@ private fun PlayerScreenRuntime.handlePlayerControlsScrubChange(positionMs: Long
 private fun PlayerScreenRuntime.handlePlayerControlsScrubFinished(positionMs: Long) {
     playerControlsLog.d { "scrubFinished positionMs=$positionMs controller=${playerController != null} ${playerControlLogContext()}" }
     pinScrubTarget(positionMs)
+    if (seekOrSwitchForSeek(positionMs)) return
     playerController?.seekTo(positionMs)
     showOptimisticSeekPosition(positionMs)
     scheduleProgressSyncAfterSeek()
