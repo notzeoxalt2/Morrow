@@ -116,6 +116,9 @@ internal object SourceReadinessChecks {
             "responds" -> return SourceReadiness.REACHABLE
         }
         if ("✅" in label) return SourceReadiness.VERIFIED
+        // Google "instant" download links only allow a couple of requests before they expire:
+        // don't spend one on a check, keep them for playback.
+        if (url.contains("video-downloads.googleusercontent.com", ignoreCase = true)) return SourceReadiness.UNKNOWN
         val headers = stream.behaviorHints.proxyHeaders?.request.orEmpty()
         val key = buildString {
             append(url)
