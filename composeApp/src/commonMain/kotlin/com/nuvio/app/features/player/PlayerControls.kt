@@ -163,19 +163,16 @@ internal fun PlayerControlsShell(
         return
     }
     Box(modifier = modifier.fillMaxSize()) {
-        if (!isDesktop && showPlaybackControls) {
-            // Netflix dims the whole picture while controls are up.
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
-        }
+        // Netflix keeps the picture clear: only a light fade at the top and a faint one at the bottom.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(160.dp)
+                .height(110.dp)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.7f),
+                            Color.Black.copy(alpha = 0.45f),
                             Color.Transparent,
                         ),
                     ),
@@ -185,13 +182,13 @@ internal fun PlayerControlsShell(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp)
+                .height(150.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color.Black.copy(alpha = 0.7f),
+                            Color.Black.copy(alpha = 0.35f),
                         ),
                     ),
                 ),
@@ -801,14 +798,7 @@ private fun PlayerHeader(
                     onOpenInExternalPlayer = onOpenInExternalPlayer,
                     onSubmitIntroClick = onSubmitIntroClick,
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                PlayerHeaderIconButton(
-                    icon = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                    contentDescription = stringResource(Res.string.compose_player_lock_controls),
-                    buttonSize = metrics.headerIconSize + 16.dp,
-                    iconSize = metrics.headerIconSize + 2.dp,
-                    onClick = onLockToggle,
-                )
+                // Lock lives only in the bottom row, like Netflix.
             } else if (showActions) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
