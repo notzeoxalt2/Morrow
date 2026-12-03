@@ -851,7 +851,13 @@ object StreamsRepository {
                                   // Cold start (TLS/DNS/script engine warming up, many providers at
                                   // once) can make a working provider time out the first time; retry
                                   // a failed attempt once automatically instead of needing "refresh".
-                                  retryProviderOnce {
+                                  retryProviderOnce(
+                                    // First call of a provider since the app started that finds nothing
+                                    // is often a cold-start miss (script engine/DNS/cookies warming up),
+                                    // so try once more; later empty answers are trusted.
+                                    retryWhenEmpty = ColdStartProviders.firstCall(scraper.id),
+                                    isEmpty = { it.matched.isEmpty() },
+                                  ) {
                                     pluginSemaphore.withPermit {
                                         withTimeoutOrNull(pluginExecutionTimeoutMs(scraper.id) + 1_000L) {
                                             PluginRepository.executeScraper(
@@ -1214,12 +1220,30 @@ object StreamsRepository {
 }
 
 /** Runs [attempt]; when it fails (timeout / network error), waits briefly and tries once more. */
-private suspend fun <T> retryProviderOnce(attempt: suspend () -> Result<T>): Result<T> {
+private suspend fun <T> retryProviderOnce(
+    retryWhenEmpty: Boolean = false,
+    isEmpty: (T) -> Boolean = { false },
+    attempt: suspend () -> Result<T>,
+): Result<T> {
     val first = attempt()
-    if (first.isSuccess) return first
+    val firstValue = first.getOrNull()
+    if (firstValue != null && !(retryWhenEmpty && isEmpty(firstValue))) return first
     kotlinx.coroutines.delay(1_200L)
     val second = attempt()
-    return if (second.isSuccess) second else first
+    val secondValue = second.getOrNull() ?: return first
+    return if (firstValue != null && isEmpty(secondValue)) first else second
+}
+
+/** Remembers which providers already ran once in this app session. */
+private object ColdStartProviders {
+    private val seen = kotlinx.atomicfu.atomic(emptySet<String>())
+    fun firstCall(id: String): Boolean {
+        while (true) {
+            val current = seen.value
+            if (id in current) return false
+            if (seen.compareAndSet(current, current + id)) return true
+        }
+    }
 }
 
 /** Providers started per batch on the streams screen ("Load more providers" starts the next). */
