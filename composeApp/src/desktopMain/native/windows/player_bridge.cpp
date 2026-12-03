@@ -2096,7 +2096,14 @@ private:
             setMpvOptionStringLocked("hr-seek", "default");
             setMpvOptionStringLocked("hls-bitrate", "max");
             setMpvOptionStringLocked("ytdl-format", "bestvideo+bestaudio/best");
-            setMpvOptionStringLocked("demuxer-lavf-o", "allowed_extensions=ALL,extension_picky=0");
+            // Hosts whose master playlists list raw .vtt subtitle files: ffmpeg fails on those and
+            // leaves the kept-alive connection broken, so the next playlist reads garbage. Fresh
+            // connections fix it (only for these hosts: keep-alive is faster everywhere else).
+            // The host survives URL-encoding, so this also matches proxy-wrapped URLs.
+            const bool noPersistentHttp = sourceUrl.find("finepulfe.xyz") != std::string::npos;
+            setMpvOptionStringLocked("demuxer-lavf-o", noPersistentHttp
+                ? "allowed_extensions=ALL,extension_picky=0,http_persistent=0"
+                : "allowed_extensions=ALL,extension_picky=0");
 
             int64_t wid = (int64_t)(intptr_t)containerHwnd;
             int widResult = api.setOption(mpv, "wid", MPV_FORMAT_INT64, &wid);
