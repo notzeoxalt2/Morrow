@@ -1,5 +1,6 @@
 package com.nuvio.app.features.details.components
 
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -206,6 +207,7 @@ fun DesktopDetailHero(
     onHeroTrailerMuteToggle: () -> Unit,
     onPlayClick: () -> Unit,
     onPlayLongClick: (() -> Unit)?,
+    onDownloadClick: (() -> Unit)? = null,
     onWatchedClick: () -> Unit,
     onSaveClick: () -> Unit,
     onSaveLongClick: (() -> Unit)?,
@@ -312,7 +314,7 @@ fun DesktopDetailHero(
                 modifier = Modifier.widthIn(max = 520.dp),
                 playLabel = playButtonLabel,
                 playFocusRequester = playFocusRequester,
-                secondaryActions = listOf(
+                secondaryActions = listOfNotNull(
                     DetailSecondaryAction(
                         label = if (isWatched) {
                             stringResource(Res.string.hero_mark_unwatched)
@@ -342,6 +344,13 @@ fun DesktopDetailHero(
                         onClick = onSaveClick,
                         onLongClick = onSaveLongClick,
                     ),
+                    onDownloadClick?.let { download ->
+                        DetailSecondaryAction(
+                            label = "Download",
+                            icon = Icons.Rounded.Download,
+                            onClick = download,
+                        )
+                    },
                 ),
                 isTablet = true,
                 onPlayClick = onPlayClick,

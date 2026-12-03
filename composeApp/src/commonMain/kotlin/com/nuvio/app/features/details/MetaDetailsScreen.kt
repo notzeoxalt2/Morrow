@@ -1,5 +1,8 @@
 package com.nuvio.app.features.details
 
+import com.nuvio.app.features.downloads.DownloadNavigation
+import com.nuvio.app.features.streams.StreamLaunch
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -845,6 +848,28 @@ fun MetaDetailsScreen(
                         }
                     }
                 }
+                val onPrimaryDownloadClick: (() -> Unit)? = DownloadNavigation.openPicker?.let { openPicker ->
+                    {
+                        val isSeries = (meta.type == "series" || hasEpisodes) && seriesAction != null
+                        openPicker(
+                            StreamLaunch(
+                                profileId = 0,
+                                type = meta.type,
+                                videoId = if (isSeries) seriesStreamVideoId ?: seriesAction!!.videoId else meta.id,
+                                parentMetaId = meta.id,
+                                parentMetaType = meta.type,
+                                title = meta.name,
+                                logo = meta.logo,
+                                poster = meta.poster,
+                                background = meta.background,
+                                seasonNumber = if (isSeries) seriesAction!!.seasonNumber else null,
+                                episodeNumber = if (isSeries) seriesAction!!.episodeNumber else null,
+                                episodeTitle = if (isSeries) seriesAction!!.episodeTitle else null,
+                                episodeThumbnail = if (isSeries) seriesAction!!.episodeThumbnail else null,
+                            ),
+                        )
+                    }
+                }
                 val manualPlayHandler = onPlayManually
                 val showManualPlayOption = manualPlayHandler != null && StreamAutoPlayPolicy.isEffectivelyEnabled(playerSettingsUiState)
                 val onPrimaryPlayLongClick: (() -> Unit)? = manualPlayHandler
@@ -1257,6 +1282,7 @@ fun MetaDetailsScreen(
                                         },
                                         onPlayClick = onPrimaryPlayClick,
                                         onPlayLongClick = if (showManualPlayOption) onPrimaryPlayLongClick else null,
+                                        onDownloadClick = onPrimaryDownloadClick,
                                         onWatchedClick = toggleWatched,
                                         onSaveClick = toggleSaved,
                                         onSaveLongClick = openLibraryListPicker,
@@ -1277,6 +1303,7 @@ fun MetaDetailsScreen(
                                     isWatched = isWatched,
                                     onPrimaryPlayClick = onPrimaryPlayClick,
                                     onPrimaryPlayLongClick = onPrimaryPlayLongClick,
+                                    onPrimaryDownloadClick = onPrimaryDownloadClick,
                                     onSaveClick = toggleSaved,
                                     onSaveLongClick = openLibraryListPicker,
                                     onWatchedClick = toggleWatched,
@@ -1402,6 +1429,7 @@ fun MetaDetailsScreen(
                                     isWatched = isWatched,
                                     onPrimaryPlayClick = onPrimaryPlayClick,
                                     onPrimaryPlayLongClick = onPrimaryPlayLongClick,
+                                    onPrimaryDownloadClick = onPrimaryDownloadClick,
                                     onSaveClick = toggleSaved,
                                     onSaveLongClick = openLibraryListPicker,
                                     onWatchedClick = toggleWatched,
@@ -2002,6 +2030,39 @@ fun MetaDetailsScreen(
                             ),
                         )
                     }
+                    DownloadNavigation.openPicker?.let { openPicker ->
+                        add(
+                            PosterZoomOverlayAction(
+                                icon = Icons.Rounded.Download,
+                                label = "Download",
+                                onSelected = {
+                                    val playbackVideoId = buildPlaybackVideoId(
+                                        parentMetaId = meta.id,
+                                        seasonNumber = selectedEpisode.season,
+                                        episodeNumber = selectedEpisode.episode,
+                                        fallbackVideoId = selectedEpisode.id,
+                                    )
+                                    openPicker(
+                                        StreamLaunch(
+                                            profileId = 0,
+                                            type = meta.type,
+                                            videoId = selectedEpisode.id.takeIf { it.isNotBlank() } ?: playbackVideoId,
+                                            parentMetaId = meta.id,
+                                            parentMetaType = meta.type,
+                                            title = meta.name,
+                                            logo = meta.logo,
+                                            poster = meta.poster,
+                                            background = meta.background,
+                                            seasonNumber = selectedEpisode.season,
+                                            episodeNumber = selectedEpisode.episode,
+                                            episodeTitle = selectedEpisode.title,
+                                            episodeThumbnail = selectedEpisode.thumbnail,
+                                        ),
+                                    )
+                                },
+                            ),
+                        )
+                    }
                 },
                 hazeState = episodeOverlayHazeState,
                 onDismissed = {
@@ -2105,6 +2166,7 @@ private fun LazyListScope.configuredMetaSectionItems(
     isWatched: Boolean,
     onPrimaryPlayClick: () -> Unit,
     onPrimaryPlayLongClick: (() -> Unit)?,
+    onPrimaryDownloadClick: (() -> Unit)? = null,
     onSaveClick: () -> Unit,
     onSaveLongClick: (() -> Unit)?,
     onWatchedClick: () -> Unit,
@@ -2186,6 +2248,7 @@ private fun LazyListScope.configuredMetaSectionItems(
                     isWatched = isWatched,
                     onPrimaryPlayClick = onPrimaryPlayClick,
                     onPrimaryPlayLongClick = onPrimaryPlayLongClick,
+                    onPrimaryDownloadClick = onPrimaryDownloadClick,
                     onSaveClick = onSaveClick,
                     onSaveLongClick = onSaveLongClick,
                     onWatchedClick = onWatchedClick,
@@ -2410,6 +2473,7 @@ private fun ConfiguredMetaSections(
     isWatched: Boolean,
     onPrimaryPlayClick: () -> Unit,
     onPrimaryPlayLongClick: (() -> Unit)?,
+    onPrimaryDownloadClick: (() -> Unit)? = null,
     onSaveClick: () -> Unit,
     onSaveLongClick: (() -> Unit)?,
     onWatchedClick: () -> Unit,
@@ -2501,6 +2565,13 @@ private fun ConfiguredMetaSections(
                             onClick = onSaveClick,
                             onLongClick = onSaveLongClick,
                         ))
+                        onPrimaryDownloadClick?.let { download ->
+                            add(DetailSecondaryAction(
+                                label = "Download",
+                                icon = Icons.Rounded.Download,
+                                onClick = download,
+                            ))
+                        }
                     },
                     isTablet = isTablet,
                     onPlayClick = onPrimaryPlayClick,

@@ -106,6 +106,8 @@ import com.nuvio.app.features.details.firstReleasedPlayableEpisode
 import com.nuvio.app.features.details.seriesPrimaryAction
 import com.nuvio.app.features.details.MetaScreenSettingsRepository
 import com.nuvio.app.features.downloads.DownloadItem
+import com.nuvio.app.features.downloads.DownloadNavigation
+import com.nuvio.app.features.downloads.DownloadPickerScreen
 import com.nuvio.app.features.downloads.DownloadSubtitles
 import com.nuvio.app.features.downloads.DownloadsRepository
 import com.nuvio.app.features.home.HomeCatalogSection
@@ -1384,6 +1386,15 @@ internal fun MainAppContent(
                 )
             }
 
+        // Info page "Download" and Library "Downloads" open these screens.
+        DownloadNavigation.openPicker = { launch ->
+            val pickLaunchId = StreamLaunchStore.put(launch.copy(profileId = activePlaybackProfileId, manualSelection = true))
+            navController.navigate(DownloadPickRoute(launchId = pickLaunchId, title = launch.title))
+        }
+        DownloadNavigation.openDownloads = {
+            navController.navigate(DownloadsSettingsRoute(downloadsSettingsTitle))
+        }
+
         val onCatalogClick: (HomeCatalogSection) -> Unit = { section ->
             val launchId = CatalogLaunchStore.put(
                 CatalogLaunch(
@@ -1912,6 +1923,15 @@ internal fun MainAppContent(
                         useNativeNavigation = useNativeNavigation,
                         onOpenDownload = ::openDownloadedItem,
                     )
+                }
+                entry<DownloadPickRoute> { route ->
+                    val pickLaunch = remember(route.launchId) { StreamLaunchStore.get(route.launchId) }
+                    val closePicker = rememberGuardedPopBackStack(navController, route)
+                    if (pickLaunch == null) {
+                        LaunchedEffect(route.launchId) { closePicker() }
+                    } else {
+                        DownloadPickerScreen(launch = pickLaunch, onBack = closePicker)
+                    }
                 }
                 entry<DownloadShowRoute> { route ->
                     DownloadShowDestination(

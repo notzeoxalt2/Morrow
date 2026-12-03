@@ -693,6 +693,13 @@ private fun LibrarySourceSwitch(
             selected = selectedMode == LibraryViewMode.Cloud,
             onClick = { onModeSelected(LibraryViewMode.Cloud) },
         )
+        com.nuvio.app.features.downloads.DownloadNavigation.openDownloads?.let { openDownloads ->
+            LibraryChip(
+                label = "Downloads",
+                selected = false,
+                onClick = openDownloads,
+            )
+        }
     }
 }
 
