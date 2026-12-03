@@ -563,7 +563,22 @@ actual object PluginRepository {
                 bundledPluginPreviewText(url) ?: httpGetText(url, timeoutMillis = timeoutMillis)
             }
         return withContext(Dispatchers.Default) {
-            val payload = loadText(manifestUrl, 25_000L)
+            // A slow line (raw.githubusercontent can take 5+ s) shouldn't fail the whole update:
+            // retry the manifest before giving up.
+            var payload: String? = null
+            var manifestError: Exception? = null
+            for (attempt in 0 until if (fromBundledSnapshot) 1 else 3) {
+                try {
+                    payload = loadText(manifestUrl, 25_000L)
+                    break
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    manifestError = error
+                    delay(2_000L * (attempt + 1))
+                }
+            }
+            payload ?: throw (manifestError ?: IllegalStateException("manifest download failed"))
             val manifest = PluginManifestParser.parse(payload)
             val baseUrl = manifestUrl.substringBefore("?").removeSuffix("/manifest.json")
 
@@ -692,7 +707,7 @@ actual object PluginRepository {
                 lastUpdated = currentEpochMillis(),
                 isRefreshing = false,
                 errorMessage = failures.takeIf { it.isNotEmpty() }?.joinToString(
-                    prefix = "Provider script refresh issues: ",
+                    prefix = "Updated ${attempts.count { it.failure == null }} of ${supportedManifestScrapers.size} providers (older copies kept for the rest): ",
                     separator = "; ",
                 ),
             )
