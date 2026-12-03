@@ -266,7 +266,7 @@ private val noSeekLabel = Regex("\\bno[ -]?seek\\b", RegexOption.IGNORE_CASE)
 
 /** Provider marked the link as not supporting byte-range seeking ("No seek"). */
 private val noRangeHosts = listOf(
-    "video-downloads.googleusercontent.com", "busycdn.instadl.rest", "warmsquare.top", "anigato.lol",
+    "video-downloads.googleusercontent.com", "busycdn.instadl.rest", "warmsquare.top",
 )
 
 internal fun StreamItem.isKnownUnseekable(): Boolean =

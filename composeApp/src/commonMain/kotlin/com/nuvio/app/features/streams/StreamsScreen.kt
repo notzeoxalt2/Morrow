@@ -922,8 +922,10 @@ internal fun ProviderFilterRow(
             isSelected = selectedFilter == null,
             onClick = { onFilterSelected(null) },
         )
-        listOf("movies-series" to "Movies / Series", "anime" to "Anime").forEach { (category, label) ->
+        listOf("movies-series" to "Movies / Series", "anime" to "Anime", "cartoons" to "Cartoons").forEach { (category, label) ->
             val count = addonGroups.filter { it.matchesSourceCategory(category) }.sumOf { it.streams.size }
+            // Cartoons only appears once a cartoon-tagged provider has found something.
+            if (category == "cartoons" && count == 0 && selectedFilter != "category:cartoons") return@forEach
             FilterChip(
                 label = if (count > 0) "$label \u00B7 $count" else label,
                 isSelected = selectedFilter == "category:$category",

@@ -112,6 +112,7 @@ actual object PluginRepository {
         }
 
         if (!shouldRefreshStoredRepos) return
+        startLiveProviderUpdates()
 
         val state = _uiState.value
         val nowEpochMs = currentEpochMillis()
@@ -134,6 +135,32 @@ actual object PluginRepository {
                     }
                     refreshRepositoryInternal(repo.manifestUrl, pushAfterRefresh = false, ensureInitialized = false)
                 }
+            }
+        }
+    }
+
+    private var liveUpdatesJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Light updates without an app update: while Morrow is open, re-check the provider lists every
+     * 30 minutes. New providers install and switch on by themselves, changed ones are replaced, and
+     * nothing is touched while a stream search is running.
+     */
+    private fun startLiveProviderUpdates() {
+        if (liveUpdatesJob?.isActive == true) return
+        liveUpdatesJob = scope.launch {
+            while (true) {
+                delay(LIVE_PROVIDER_UPDATE_INTERVAL_MS)
+                val streams = com.nuvio.app.features.streams.StreamsRepository.uiState
+                // Wait (up to 10 min) for a running search to finish first.
+                kotlinx.coroutines.withTimeoutOrNull(600_000L) { streams.first { !it.isAnyLoading } }
+                _uiState.value.repositories
+                    .filterNot { it.isRefreshing }
+                    .forEach { repo ->
+                        runCatching {
+                            refreshRepositoryInternal(repo.manifestUrl, pushAfterRefresh = false, ensureInitialized = false)
+                        }
+                    }
             }
         }
     }
@@ -684,6 +711,7 @@ actual object PluginRepository {
                                         contentLanguage = info.contentLanguage ?: emptyList(),
                                         formats = info.formats ?: info.supportedFormats,
                                         animeEpisodeNumbering = info.animeEpisodeNumbering,
+                                        tags = info.tags.orEmpty(),
                                         code = code,
                                     ),
                                 )
@@ -1011,3 +1039,5 @@ actual object PluginRepository {
         return if (active != null && !active.id.isBlank() && active.usesPrimaryPlugins) 1 else profileId
     }
 }
+
+private const val LIVE_PROVIDER_UPDATE_INTERVAL_MS = 30L * 60L * 1000L

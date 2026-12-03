@@ -523,6 +523,7 @@ object EpisodeStreamPrefetcher {
                 repositories = pluginUiState.repositories,
                 groupByRepository = false,
             ).prioritizeStreamLookups()
+                .cartoonProvidersFirst(isCartoon = !isAnime && meta?.genres.isAnimationGenre())
             // Background while something is playing: a few providers at a time (best first),
             // so it never competes with the episode on screen.
             val semaphore = Semaphore(BACKGROUND_PREFETCH_CONCURRENCY)

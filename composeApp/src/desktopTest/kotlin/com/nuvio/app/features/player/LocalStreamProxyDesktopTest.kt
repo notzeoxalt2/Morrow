@@ -198,6 +198,70 @@ class LocalStreamProxyDesktopTest {
     }
 
     @Test
+    fun hostIgnoringRangeIsServedSeekableFromDownloadAheadCache() {
+        val size = 4 * 1024 * 1024
+        val payload = ByteArray(size) { i -> ((i * 31) xor (i ushr 11)).toByte() }
+        val upstreamHits = java.util.concurrent.atomic.AtomicInteger(0)
+        val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        upstream.executor = java.util.concurrent.Executors.newCachedThreadPool()
+        upstream.createContext("/") { exchange ->
+            upstreamHits.incrementAndGet()
+            // Ignores Range entirely: always 200 + the full body.
+            exchange.responseHeaders.add("Content-Type", "video/mp4")
+            exchange.sendResponseHeaders(200, payload.size.toLong())
+            runCatching { exchange.responseBody.use { it.write(payload) } }
+            exchange.close()
+        }
+        upstream.start()
+        val cacheDir = java.io.File("build/tmp/seek-cache-test").apply { deleteRecursively(); mkdirs() }
+        SeekAheadCache.rootDirOverride = cacheDir
+        try {
+            val source = "http://127.0.0.1:${upstream.address.port}/movie.mp4"
+            val url = LocalStreamProxy.wrapUrl(source, mapOf("Referer" to "https://norange.test/"))
+
+            fun ranged(range: String): Triple<Int, java.net.HttpURLConnection, ByteArray> {
+                val conn = URL(url).openConnection() as java.net.HttpURLConnection
+                conn.setRequestProperty("Range", range)
+                val code = conn.responseCode
+                val body = conn.inputStream.use { it.readBytes() }
+                return Triple(code, conn, body)
+            }
+
+            val (code1, conn1, body1) = ranged("bytes=1000000-1000099")
+            assertEquals(206, code1)
+            assertEquals("bytes 1000000-1000099/$size", conn1.getHeaderField("Content-Range"))
+            assertEquals("bytes", conn1.getHeaderField("Accept-Ranges"))
+            assertEquals(100L, conn1.contentLengthLong)
+            assertTrue(body1.contentEquals(payload.copyOfRange(1000000, 1000100)))
+            conn1.disconnect()
+
+            val (code2, conn2, body2) = ranged("bytes=3000000-")
+            assertEquals(206, code2)
+            assertEquals("bytes 3000000-${size - 1}/$size", conn2.getHeaderField("Content-Range"))
+            assertTrue(body2.contentEquals(payload.copyOfRange(3000000, size)))
+            conn2.disconnect()
+
+            // Backwards seek is served from the file too.
+            val (code3, _, body3) = ranged("bytes=10-19")
+            assertEquals(206, code3)
+            assertTrue(body3.contentEquals(payload.copyOfRange(10, 20)))
+
+            val plain = URL(url).openConnection() as java.net.HttpURLConnection
+            assertEquals(200, plain.responseCode)
+            assertEquals(size.toLong(), plain.contentLengthLong)
+            assertTrue(plain.inputStream.use { it.readBytes() }.contentEquals(payload))
+            plain.disconnect()
+
+            // The first pass-through response was handed to the downloader: no extra upstream fetches.
+            assertEquals(1, upstreamHits.get())
+            assertEquals(1f, SeekAheadCache.cachedFraction(source))
+        } finally {
+            upstream.stop(0)
+            SeekAheadCache.rootDirOverride = null
+        }
+    }
+
+    @Test
     fun dashMpdRewritesRelativeSegmentsAndStripsHopByHopHeaders() {
         val upstream = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         upstream.createContext("/") { exchange ->

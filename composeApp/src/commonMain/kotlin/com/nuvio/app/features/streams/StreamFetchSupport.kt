@@ -371,6 +371,15 @@ private fun PluginScraper.streamLookupPriority(animeTitle: Boolean): Int {
  * Start the best sources first, even when a repository contains many scrapers: the order here is
  * the order providers run in, 12 per batch.
  */
+internal fun List<String>?.isAnimationGenre(): Boolean =
+    orEmpty().any { it.contains("animation", ignoreCase = true) }
+
+/** Cartoons (Animation that isn't anime): cartoon-tagged providers move to the front, order kept. */
+internal fun List<PluginProviderGroup>.cartoonProvidersFirst(isCartoon: Boolean): List<PluginProviderGroup> =
+    if (!isCartoon) this else sortedByDescending { group ->
+        group.scrapers.any { scraper -> scraper.tags.any { it.equals("cartoon", true) || it.equals("cartoons", true) } }
+    }
+
 internal fun List<PluginProviderGroup>.prioritizeStreamLookups(animeFirst: Boolean = false): List<PluginProviderGroup> {
     fun PluginScraper.priority(): Int = streamLookupPriority(animeFirst)
     return withIndex()
@@ -746,7 +755,9 @@ internal fun PluginScraper.sourceCategories(): Set<String> {
     val providerId = id.substringAfterLast(':').lowercase().filter(Char::isLetterOrDigit)
     val providerName = name.lowercase().filter(Char::isLetterOrDigit)
     if (providerId in saltIdentities || providerName in saltIdentities) return setOf("anime")
-    return sourceCategories(supportedTypes) + if (isAnimeProvider()) setOf("anime") else emptySet()
+    return sourceCategories(supportedTypes) +
+        (if (isAnimeProvider()) setOf("anime") else emptySet()) +
+        (if (tags.any { it.equals("cartoon", true) || it.equals("cartoons", true) }) setOf("cartoons") else emptySet())
 }
 
 internal fun AddonStreamGroup.matchesSourceCategory(category: String): Boolean =

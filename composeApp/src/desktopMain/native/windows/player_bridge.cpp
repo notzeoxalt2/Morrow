@@ -60,7 +60,25 @@ typedef struct mpv_event {
     uint64_t reply_userdata;
     void *data;
 } mpv_event;
+
+// Subset of mpv/render.h used by the timeline preview (software renderer only).
+typedef struct mpv_render_context mpv_render_context;
+typedef struct mpv_render_param {
+    int type;
+    void *data;
+} mpv_render_param;
 }
+
+// Event ids / render params used by the preview worker (values from mpv/client.h + render.h).
+constexpr int kMpvEventEndFile = 7;
+constexpr int kMpvEventPlaybackRestart = 21;
+constexpr int kMpvRenderParamApiType = 1;
+constexpr int kMpvRenderParamBlockForTargetTime = 12;
+constexpr int kMpvRenderParamSwSize = 17;
+constexpr int kMpvRenderParamSwFormat = 18;
+constexpr int kMpvRenderParamSwStride = 19;
+constexpr int kMpvRenderParamSwPointer = 20;
+constexpr uint64_t kMpvRenderUpdateFrame = 1;
 
 namespace {
 
@@ -504,6 +522,10 @@ struct MpvApi {
     using mpv_free_fn = void (*)(void *);
     using mpv_wait_event_fn = mpv_event *(*)(mpv_handle *, double);
     using mpv_wakeup_fn = void (*)(mpv_handle *);
+    using mpv_render_context_create_fn = int (*)(mpv_render_context **, mpv_handle *, mpv_render_param *);
+    using mpv_render_context_render_fn = int (*)(mpv_render_context *, mpv_render_param *);
+    using mpv_render_context_update_fn = uint64_t (*)(mpv_render_context *);
+    using mpv_render_context_free_fn = void (*)(mpv_render_context *);
 
     HMODULE library = nullptr;
     std::once_flag loadOnce;
@@ -523,6 +545,11 @@ struct MpvApi {
     mpv_free_fn freeValue = nullptr;
     mpv_wait_event_fn waitEvent = nullptr;
     mpv_wakeup_fn wakeup = nullptr;
+    // Optional (timeline preview only); null when the DLL lacks the render API.
+    mpv_render_context_create_fn renderContextCreate = nullptr;
+    mpv_render_context_render_fn renderContextRender = nullptr;
+    mpv_render_context_update_fn renderContextUpdate = nullptr;
+    mpv_render_context_free_fn renderContextFree = nullptr;
 
     void ensureLoaded() {
         std::call_once(loadOnce, [this]() { load(); });
@@ -583,6 +610,14 @@ struct MpvApi {
         freeValue = loadSymbol<mpv_free_fn>("mpv_free");
         waitEvent = loadSymbol<mpv_wait_event_fn>("mpv_wait_event");
         wakeup = loadSymbol<mpv_wakeup_fn>("mpv_wakeup");
+        renderContextCreate = reinterpret_cast<mpv_render_context_create_fn>(GetProcAddress(library, "mpv_render_context_create"));
+        renderContextRender = reinterpret_cast<mpv_render_context_render_fn>(GetProcAddress(library, "mpv_render_context_render"));
+        renderContextUpdate = reinterpret_cast<mpv_render_context_update_fn>(GetProcAddress(library, "mpv_render_context_update"));
+        renderContextFree = reinterpret_cast<mpv_render_context_free_fn>(GetProcAddress(library, "mpv_render_context_free"));
+    }
+
+    bool hasRenderApi() const {
+        return renderContextCreate && renderContextRender && renderContextUpdate && renderContextFree;
     }
 
     template <typename T>
@@ -603,6 +638,353 @@ MpvApi &mpvApi() {
     api.ensureLoaded();
     return api;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Timeline hover preview ("sneak peek").
+//
+// A second, muted, hidden mpv handle opens the same URL on its own low-priority thread and
+// renders single frames with the software render API. It never touches the main player's
+// handle, mutex or threads: every failure (missing render API, network error, timeout, any
+// exception) just switches previews off for this player, and the controls fall back to the
+// plain time pill. Set MORROW_DISABLE_TIMELINE_PREVIEW=1 to turn it off entirely.
+// ---------------------------------------------------------------------------------------------
+
+std::string base64Encode(const unsigned char *data, size_t length) {
+    static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((length + 2) / 3) * 4);
+    size_t index = 0;
+    while (index + 2 < length) {
+        uint32_t chunk = ((uint32_t)data[index] << 16) | ((uint32_t)data[index + 1] << 8) | data[index + 2];
+        out.push_back(table[(chunk >> 18) & 63]);
+        out.push_back(table[(chunk >> 12) & 63]);
+        out.push_back(table[(chunk >> 6) & 63]);
+        out.push_back(table[chunk & 63]);
+        index += 3;
+    }
+    if (index < length) {
+        uint32_t chunk = (uint32_t)data[index] << 16;
+        if (index + 1 < length) chunk |= (uint32_t)data[index + 1] << 8;
+        out.push_back(table[(chunk >> 18) & 63]);
+        out.push_back(table[(chunk >> 12) & 63]);
+        out.push_back(index + 1 < length ? table[(chunk >> 6) & 63] : '=');
+        out.push_back('=');
+    }
+    return out;
+}
+
+// 24-bit bottom-up BMP from a top-down bgr0 buffer.
+std::vector<unsigned char> bgr0ToBmp(const unsigned char *pixels, int width, int height, size_t stride) {
+    const uint32_t rowSize = (uint32_t)((width * 3 + 3) & ~3);
+    const uint32_t imageSize = rowSize * (uint32_t)height;
+    const uint32_t fileSize = 54 + imageSize;
+    std::vector<unsigned char> bmp(fileSize, 0);
+    auto put16 = [&bmp](size_t at, uint16_t v) { bmp[at] = (unsigned char)(v & 0xFF); bmp[at + 1] = (unsigned char)(v >> 8); };
+    auto put32 = [&bmp](size_t at, uint32_t v) {
+        for (int i = 0; i < 4; i++) bmp[at + i] = (unsigned char)((v >> (8 * i)) & 0xFF);
+    };
+    bmp[0] = 'B';
+    bmp[1] = 'M';
+    put32(2, fileSize);
+    put32(10, 54);
+    put32(14, 40);
+    put32(18, (uint32_t)width);
+    put32(22, (uint32_t)height);
+    put16(26, 1);
+    put16(28, 24);
+    put32(34, imageSize);
+    for (int y = 0; y < height; y++) {
+        const unsigned char *src = pixels + stride * (size_t)y;
+        unsigned char *dst = bmp.data() + 54 + (size_t)rowSize * (size_t)(height - 1 - y);
+        for (int x = 0; x < width; x++) {
+            dst[x * 3 + 0] = src[x * 4 + 0];
+            dst[x * 3 + 1] = src[x * 4 + 1];
+            dst[x * 3 + 2] = src[x * 4 + 2];
+        }
+    }
+    return bmp;
+}
+
+struct PreviewFrameShared {
+    std::string sourceUrl;
+    std::string headerFields;  // already escaped for http-header-fields
+    std::function<void(double, const std::string &)> deliver;
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool stop = false;
+    bool hasRequest = false;
+    double requestSeconds = 0.0;
+    mpv_handle *handle = nullptr;  // published only so stop() can wake it
+    std::atomic_bool failed = false;
+};
+
+class PreviewFrameWorker {
+public:
+    PreviewFrameWorker(std::string sourceUrl, std::string headerFields, std::function<void(double, const std::string &)> deliver)
+        : shared(std::make_shared<PreviewFrameShared>()) {
+        shared->sourceUrl = std::move(sourceUrl);
+        shared->headerFields = std::move(headerFields);
+        shared->deliver = std::move(deliver);
+        const char *disabled = std::getenv("MORROW_DISABLE_TIMELINE_PREVIEW");
+        if (disabled && disabled[0] && disabled[0] != '0') shared->failed.store(true);
+        if (shared->sourceUrl.empty()) shared->failed.store(true);
+    }
+
+    ~PreviewFrameWorker() { stop(); }
+
+    void request(double seconds) {
+        if (shared->failed.load() || !std::isfinite(seconds) || seconds < 0.0) return;
+        {
+            std::lock_guard<std::mutex> lock(shared->mutex);
+            if (shared->stop) return;
+            shared->requestSeconds = seconds;
+            shared->hasRequest = true;
+        }
+        if (!thread.joinable()) {
+            try {
+                auto state = shared;
+                thread = std::thread([state]() { threadMain(state); });
+            } catch (...) {
+                shared->failed.store(true);
+                return;
+            }
+        }
+        shared->cv.notify_one();
+    }
+
+    // Bounded: never blocks the caller for more than ~1.5 s; a stuck worker is detached and
+    // cleans up after itself (it owns everything it touches through the shared state).
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lock(shared->mutex);
+            shared->stop = true;
+            try {
+                if (shared->handle) mpvApi().wakeup(shared->handle);
+            } catch (...) {}
+        }
+        shared->cv.notify_all();
+        if (!thread.joinable()) return;
+        auto finished = std::make_shared<std::atomic_bool>(false);
+        std::thread worker = std::move(thread);
+        std::thread waiter([finished, w = std::move(worker)]() mutable {
+            w.join();
+            finished->store(true);
+        });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+        while (!finished->load() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (finished->load()) waiter.join(); else waiter.detach();
+    }
+
+private:
+    enum class Capture { Ok, Superseded, Failed, Stopped };
+
+    std::shared_ptr<PreviewFrameShared> shared;
+    std::thread thread;
+
+    static bool stopRequested(PreviewFrameShared &state) {
+        std::lock_guard<std::mutex> lock(state.mutex);
+        return state.stop;
+    }
+
+    static bool newerRequest(PreviewFrameShared &state) {
+        std::lock_guard<std::mutex> lock(state.mutex);
+        return state.hasRequest;
+    }
+
+    static void threadMain(std::shared_ptr<PreviewFrameShared> state) {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+        mpv_handle *handle = nullptr;
+        mpv_render_context *context = nullptr;
+        unsigned char *buffer = nullptr;
+        try {
+            MpvApi &api = mpvApi();
+            if (!api.hasRenderApi()) {
+                state->failed.store(true);
+            } else {
+                bool loaded = false;
+                int failures = 0;
+                while (true) {
+                    double seconds = 0.0;
+                    {
+                        std::unique_lock<std::mutex> lock(state->mutex);
+                        state->cv.wait(lock, [&]() { return state->stop || state->hasRequest; });
+                        if (state->stop) break;
+                        seconds = state->requestSeconds;
+                        state->hasRequest = false;
+                    }
+                    if (!handle) {
+                        handle = createHandle(api, *state);
+                        if (!handle) { state->failed.store(true); break; }
+                        {
+                            std::lock_guard<std::mutex> lock(state->mutex);
+                            state->handle = handle;
+                            if (state->stop) break;
+                        }
+                        char apiType[] = "sw";
+                        int blockForTarget = 0;
+                        mpv_render_param params[] = {
+                            {kMpvRenderParamApiType, apiType},
+                            {kMpvRenderParamBlockForTargetTime, &blockForTarget},
+                            {0, nullptr},
+                        };
+                        if (api.renderContextCreate(&context, handle, params) < 0 || !context) {
+                            context = nullptr;
+                            state->failed.store(true);
+                            break;
+                        }
+                        buffer = static_cast<unsigned char *>(_aligned_malloc(kBufferBytes, 64));
+                        if (!buffer) { state->failed.store(true); break; }
+                    }
+                    Capture result = capture(api, *state, handle, context, buffer, seconds, loaded);
+                    if (result == Capture::Stopped) break;
+                    if (result == Capture::Ok) { loaded = true; failures = 0; }
+                    if (result == Capture::Failed) {
+                        // The very first load failing (unsupported source, host refused a
+                        // second connection) or three misses in a row: give up quietly.
+                        if (!loaded || ++failures >= 3) { state->failed.store(true); break; }
+                    }
+                }
+            }
+        } catch (...) {
+            state->failed.store(true);
+        }
+        try {
+            {
+                std::lock_guard<std::mutex> lock(state->mutex);
+                state->handle = nullptr;
+            }
+            MpvApi &api = mpvApi();
+            if (context) api.renderContextFree(context);
+            if (handle) api.terminateDestroy(handle);
+        } catch (...) {}
+        if (buffer) _aligned_free(buffer);
+    }
+
+    static constexpr int kWidth = 240;
+    static constexpr int kMaxHeight = 240;
+    static constexpr size_t kStride = (size_t)kWidth * 4;  // 960, a multiple of 64
+    static constexpr size_t kBufferBytes = kStride * (size_t)kMaxHeight;
+
+    static mpv_handle *createHandle(MpvApi &api, PreviewFrameShared &state) {
+        mpv_handle *handle = api.create();
+        if (!handle) return nullptr;
+        auto opt = [&](const char *name, const char *value) { api.setOptionString(handle, name, value); };
+        opt("config", "no");
+        opt("terminal", "no");
+        opt("msg-level", "all=no");
+        opt("vo", "libmpv");
+        opt("ao", "null");
+        opt("aid", "no");
+        opt("sid", "no");
+        opt("audio", "no");
+        opt("pause", "yes");
+        opt("keep-open", "yes");
+        opt("idle", "yes");
+        opt("hwdec", "no");
+        opt("vd-lavc-threads", "2");
+        opt("vd-lavc-skiploopfilter", "all");
+        opt("vd-lavc-fast", "yes");
+        opt("sws-fast", "yes");
+        opt("cache", "no");
+        opt("demuxer-readahead-secs", "0");
+        opt("demuxer-max-bytes", "8MiB");
+        opt("demuxer-max-back-bytes", "0");
+        opt("hls-bitrate", "min");
+        opt("ytdl", "no");
+        opt("load-scripts", "no");
+        opt("osc", "no");
+        opt("input-default-bindings", "no");
+        opt("network-timeout", "10");
+        opt("demuxer-lavf-o", "allowed_extensions=ALL,extension_picky=0");
+        if (!state.headerFields.empty()) opt("http-header-fields", state.headerFields.c_str());
+        if (api.initialize(handle) < 0) {
+            api.terminateDestroy(handle);
+            return nullptr;
+        }
+        return handle;
+    }
+
+    static Capture capture(
+        MpvApi &api,
+        PreviewFrameShared &state,
+        mpv_handle *handle,
+        mpv_render_context *context,
+        unsigned char *buffer,
+        double seconds,
+        bool loaded
+    ) {
+        char timeText[64];
+        std::snprintf(timeText, sizeof(timeText), "%.3f", seconds);
+        api.renderContextUpdate(context);  // clear any stale frame flag
+        if (!loaded) {
+            api.setPropertyString(handle, "start", timeText);
+            const char *command[] = {"loadfile", state.sourceUrl.c_str(), nullptr};
+            if (api.command(handle, command) < 0) return Capture::Failed;
+        } else {
+            const char *command[] = {"seek", timeText, "absolute+keyframes", nullptr};
+            if (api.command(handle, command) < 0) return Capture::Failed;
+        }
+
+        const auto started = std::chrono::steady_clock::now();
+        const auto deadline = started + std::chrono::milliseconds(loaded ? 4000 : 10000);
+        bool restarted = false;
+        bool frameReady = false;
+        auto restartedAt = started;
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (stopRequested(state)) return Capture::Stopped;
+            mpv_event *event = api.waitEvent(handle, 0.02);
+            while (event && event->event_id != MPV_EVENT_NONE) {
+                const int id = (int)event->event_id;
+                if (id == MPV_EVENT_SHUTDOWN) return Capture::Stopped;
+                if (id == kMpvEventEndFile) return Capture::Failed;
+                if (id == kMpvEventPlaybackRestart) {
+                    restarted = true;
+                    restartedAt = std::chrono::steady_clock::now();
+                }
+                event = api.waitEvent(handle, 0);
+            }
+            if (api.renderContextUpdate(context) & kMpvRenderUpdateFrame) frameReady = true;
+            if (restarted && (frameReady || std::chrono::steady_clock::now() - restartedAt > std::chrono::milliseconds(400))) {
+                break;
+            }
+            // A seek still in flight is simply replaced by the newer one (only once loaded).
+            if (loaded && newerRequest(state)) return Capture::Superseded;
+        }
+        if (!restarted) return Capture::Failed;
+
+        int64_t displayWidth = 0;
+        int64_t displayHeight = 0;
+        api.getProperty(handle, "dwidth", MPV_FORMAT_INT64, &displayWidth);
+        api.getProperty(handle, "dheight", MPV_FORMAT_INT64, &displayHeight);
+        int height = 135;
+        if (displayWidth > 0 && displayHeight > 0) {
+            height = (int)std::lround((double)kWidth * (double)displayHeight / (double)displayWidth);
+        }
+        height = (std::max)(60, (std::min)(kMaxHeight, height));
+        height &= ~1;
+
+        int size[2] = {kWidth, height};
+        char format[] = "bgr0";
+        size_t stride = kStride;
+        mpv_render_param params[] = {
+            {kMpvRenderParamSwSize, size},
+            {kMpvRenderParamSwFormat, format},
+            {kMpvRenderParamSwStride, &stride},
+            {kMpvRenderParamSwPointer, buffer},
+            {0, nullptr},
+        };
+        if (api.renderContextRender(context, params) < 0) return Capture::Failed;
+
+        std::vector<unsigned char> bmp = bgr0ToBmp(buffer, kWidth, height, kStride);
+        std::string dataUrl = "data:image/bmp;base64," + base64Encode(bmp.data(), bmp.size());
+        if (stopRequested(state)) return Capture::Stopped;
+        if (state.deliver) state.deliver(seconds, dataUrl);
+        return Capture::Ok;
+    }
+};
 
 class WindowsMpvWebPlayer;
 LRESULT CALLBACK messageWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -933,6 +1315,7 @@ public:
         });
 
         stopping.store(true);
+        stopPreviewWorker();
         {
             std::lock_guard<std::mutex> lock(mpvMutex);
             if (mpv && mpvApi().wakeup) {
@@ -1315,6 +1698,10 @@ private:
     std::atomic_bool shuttingDown = false;
     std::atomic_bool hwdecLogged = false;  // one-shot log for hwdec-current
 
+    // Timeline hover preview: separate hidden mpv handle; see PreviewFrameWorker.
+    std::mutex previewMutex;
+    std::unique_ptr<PreviewFrameWorker> previewWorker;
+
     bool hasAppliedSubtitleStyle = false;
     bool appliedSubtitleUseLibass = false;
     std::string appliedSubtitleTextColor;
@@ -1340,6 +1727,7 @@ private:
     std::string cachedAudioTracksJson = "[]";
     std::string cachedSubtitleTracksJson = "[]";
     double initialStartSeconds = 0.0;
+    std::string previewHeaderFields;
 
     friend LRESULT CALLBACK messageWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
     friend LRESULT CALLBACK containerWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -1727,6 +2115,7 @@ private:
                     }
                 }
                 setMpvOptionStringLocked("http-header-fields", headers.c_str());
+                previewHeaderFields = headers;
             }
 
             int initResult = api.initialize(mpv);
@@ -1755,6 +2144,51 @@ private:
         setPaused(!playWhenReady);
         auto self = shared_from_this();
         eventThread = std::thread([self]() { self->drainMpvEvents(); });
+        createPreviewWorker(sourceUrl);
+    }
+
+    // Never throws: if anything goes wrong the controls just keep the time-only tooltip.
+    void createPreviewWorker(const std::string &sourceUrl) {
+        try {
+            std::weak_ptr<WindowsMpvWebPlayer> weakSelf = weak_from_this();
+            auto deliver = [weakSelf](double seconds, const std::string &dataUrl) {
+                if (auto player = weakSelf.lock()) player->deliverPreviewFrame(seconds, dataUrl);
+            };
+            std::lock_guard<std::mutex> lock(previewMutex);
+            previewWorker = std::make_unique<PreviewFrameWorker>(sourceUrl, previewHeaderFields, deliver);
+        } catch (...) {}
+    }
+
+    void requestPreviewFrame(double seconds) {
+        try {
+            std::lock_guard<std::mutex> lock(previewMutex);
+            if (previewWorker && !shuttingDown.load()) previewWorker->request(seconds);
+        } catch (...) {}
+    }
+
+    void stopPreviewWorker() {
+        std::unique_ptr<PreviewFrameWorker> worker;
+        {
+            std::lock_guard<std::mutex> lock(previewMutex);
+            worker = std::move(previewWorker);
+        }
+        try {
+            if (worker) worker->stop();
+        } catch (...) {}
+    }
+
+    // Called on the preview thread; hops to the UI thread (postUiTask never blocks).
+    void deliverPreviewFrame(double seconds, const std::string &dataUrl) {
+        if (shuttingDown.load()) return;
+        char secondsText[64];
+        std::snprintf(secondsText, sizeof(secondsText), "%.3f", seconds);
+        std::string script = std::string("window.playerPreviewFrame&&window.playerPreviewFrame(") + secondsText + ",\"" + dataUrl + "\")";
+        auto self = shared_from_this();
+        postUiTask([self, script]() {
+            if (self->shuttingDown.load() || !self->webView) return;
+            std::wstring wideScript = toWide(script);
+            self->webView->ExecuteScript(wideScript.c_str(), nullptr);
+        });
     }
 
     void layoutNativeSubviews() {
@@ -1892,6 +2326,11 @@ private:
         }
         if (type == "dragWindow") {
             beginWindowDrag();
+            return;
+        }
+        if (type == "previewFrame") {
+            // Handled natively; Kotlin never sees it (other platforms forward it and ignore it).
+            requestPreviewFrame(value);
             return;
         }
         sendPlayerEvent(type, value);

@@ -458,7 +458,7 @@ const setPipLocked = locked => {
 const prefersReducedMotion = window.matchMedia &&
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const modalTransitionMs = prefersReducedMotion ? 1 : 240;
-const chromeAutoHideDelayMs = 3500;
+const chromeAutoHideDelayMs = 3000;
 const chromeActivityThrottleMs = 300;
 const hiddenCursorHideDelayMs = 3000;
 const cursorActivityThrottleMs = 100;
@@ -488,6 +488,7 @@ const send = (type, value = 0) => {
   // Optimistic +/-10s: move the timeline immediately (stacking rapid presses)
   // instead of waiting for the next native position tick.
   const offset = RELATIVE_SEEK_OFFSETS_MS[type];
+  if (offset) window.__morrowSeekFeedback?.(offset);
   if (offset && state.durationMs > 0) {
     const base = pendingSeekTargetMs !== null && performance.now() < pendingSeekUntil
       ? pendingSeekTargetMs
@@ -603,7 +604,10 @@ const seekToastLabel = command => {
 const showCommandToast = command => {
   queueSettingToast(command);
   const seekLabel = seekToastLabel(command);
-  if (seekLabel) {
+  // Wide windows show Netflix's side indicator instead (see __morrowSeekFeedback).
+  const sideIndicator = /seek(Back|Forward)$/i.test(command) && window.matchMedia &&
+    window.matchMedia("(min-width: 761px)").matches;
+  if (seekLabel && !sideIndicator) {
     showPlayerToast(seekLabel);
   }
 };
@@ -897,8 +901,31 @@ const syncPauseMetadataTimer = showOpening => {
     pauseMetadataTimer = 0;
     pauseMetadataReady = true;
     renderChrome();
-  }, prefersReducedMotion ? 1 : 5000);
+  }, prefersReducedMotion ? 1 : PAUSE_SCREEN_IDLE_MS);
 };
+
+// "You're watching": only after ~5 s paused with no mouse movement. Any movement hides it and
+// starts the 5 s over; unpausing hides it (eligibility drops and the timer resets).
+const PAUSE_SCREEN_IDLE_MS = 5000;
+const restartPauseMetadataIdle = () => {
+  if (!pauseMetadataEligibilityKey) return;
+  const wasVisible = pauseMetadataOverlay.classList.contains("visible");
+  window.clearTimeout(pauseMetadataTimer);
+  pauseMetadataReady = false;
+  if (wasVisible) {
+    pauseMetadataOverlay.classList.remove("visible");
+    pauseMetadataOverlay.setAttribute("aria-hidden", "true");
+    root.classList.remove("pause-screen-active");
+  }
+  pauseMetadataTimer = window.setTimeout(() => {
+    pauseMetadataTimer = 0;
+    pauseMetadataReady = true;
+    renderChrome();
+  }, prefersReducedMotion ? 1 : PAUSE_SCREEN_IDLE_MS);
+};
+document.addEventListener("pointermove", restartPauseMetadataIdle, { passive: true });
+document.addEventListener("pointerdown", restartPauseMetadataIdle, { passive: true });
+document.addEventListener("wheel", restartPauseMetadataIdle, { passive: true });
 
 const renderPauseMetadataOverlay = showOpening => {
   syncPauseMetadataTimer(showOpening);
@@ -910,16 +937,18 @@ const renderPauseMetadataOverlay = showOpening => {
   const descriptionText = String(state.pauseOverlayDescription || "").trim();
   const showOverlay = Boolean(
     pauseMetadataReady &&
-    !state.controlsVisible &&
     !activeModal &&
+    !(window.__morrowHoverPopovers && window.__morrowHoverPopovers.isOpen()) &&
     !showOpening,
   );
+  root.classList.toggle("pause-screen-active", showOverlay);
 
   pauseWatchingLabel.textContent = state.pauseOverlayWatchingLabel || "You're watching";
   pauseStateLabel.textContent = state.pauseOverlayPausedLabel || "Paused";
-  pauseLogo.hidden = !logoUrl;
+  // Netflix shows the show's name as text here, not the logo art.
+  pauseLogo.hidden = Boolean(titleText || !logoUrl);
   pauseTitle.textContent = titleText;
-  pauseTitle.hidden = Boolean(logoUrl || !titleText);
+  pauseTitle.hidden = !titleText;
   pauseEpisodeInfo.textContent = episodeInfo;
   pauseEpisodeInfo.hidden = !episodeInfo;
   pauseEpisodeTitle.textContent = episodeTitleText;
@@ -2279,7 +2308,12 @@ const renderOpeningOverlay = suppress => {
 
   openingTitle.textContent = titleText;
   openingTitle.hidden = Boolean(logoUrl || !titleText);
-  openingSpinner.hidden = Boolean(logoUrl || titleText);
+  // Netflix-style loading: black screen, one red ring, title + episode small at the top-left.
+  openingSpinner.hidden = false;
+  const headingTitle = document.getElementById("openingHeadingTitle");
+  const headingEpisode = document.getElementById("openingHeadingEpisode");
+  if (headingTitle) headingTitle.textContent = String(state.title || titleText || "").trim();
+  if (headingEpisode) headingEpisode.textContent = String(state.episodeText || "").trim();
 
   openingMessage.textContent = messageText;
   openingStatus.hidden = !(messageText || showHorizontalProgress);
@@ -2369,8 +2403,11 @@ const isInteractingWithChrome = () =>
     (window.__morrowHoverPopovers && window.__morrowHoverPopovers.isOpen())
   );
 
+// Like Netflix: the controls hide after ~3 s idle while playing and stay up while paused
+// (the "You're watching" screen takes over after 5 s idle instead).
 const canAutoHideChrome = showOpening => Boolean(
   state.controlsVisible &&
+  state.isPlaying &&
   !state.isLoading &&
   !activeModal &&
   !isScrubbing &&
@@ -3266,6 +3303,137 @@ seek.addEventListener("change", () => {
   setProgress(scrubPositionMs, state.durationMs);
 });
 
+// Timeline hover tooltip ("sneak peek"): a time pill that follows the pointer at once, a thin
+// white tick on the bar and, when the host can make them, a real frame from that moment.
+// Frames come from window.playerPreviewFrame (Windows bridge: a hidden second mpv handle);
+// requests are debounced and cached per 10 s bucket. Without frames only the pill shows.
+const seekHoverPreview = (() => {
+  const row = seek.closest(".seek-row");
+  if (!row) return null;
+  const BUCKET_SECONDS = 10;
+  const REQUEST_DEBOUNCE_MS = 150;
+  const REQUEST_RETRY_MS = 5000;
+  const MAX_CACHED_FRAMES = 160;
+  const wideQuery = window.matchMedia ? window.matchMedia("(min-width: 761px)") : null;
+
+  const tooltip = document.createElement("div");
+  tooltip.className = "seek-hover-tooltip";
+  tooltip.setAttribute("aria-hidden", "true");
+  const frame = document.createElement("img");
+  frame.className = "seek-hover-frame";
+  frame.alt = "";
+  const pill = document.createElement("span");
+  pill.className = "seek-hover-time";
+  tooltip.append(frame, pill);
+  const tick = document.createElement("span");
+  tick.className = "seek-hover-tick";
+  tick.setAttribute("aria-hidden", "true");
+  row.append(tooltip, tick);
+
+  const frames = new Map();
+  const requestedAt = new Map();
+  let cacheOwner = "";
+  let hoverBucket = -1;
+  let requestTimer = 0;
+  let visible = false;
+
+  const ownerKey = () => `${state.title || ""}|${state.episode || ""}|${Math.round((Number(state.durationMs) || 0) / 1000)}`;
+  const syncOwner = () => {
+    const owner = ownerKey();
+    if (owner === cacheOwner) return;
+    cacheOwner = owner;
+    frames.clear();
+    requestedAt.clear();
+  };
+
+  const showFrame = bucket => {
+    const dataUrl = frames.get(bucket);
+    if (dataUrl) {
+      if (frame.getAttribute("src") !== dataUrl) frame.src = dataUrl;
+      tooltip.classList.add("has-frame");
+    } else {
+      tooltip.classList.remove("has-frame");
+    }
+  };
+
+  const requestFrame = bucket => {
+    window.clearTimeout(requestTimer);
+    if (frames.has(bucket)) return;
+    const last = requestedAt.get(bucket) || 0;
+    if (performance.now() - last < REQUEST_RETRY_MS) return;
+    requestTimer = window.setTimeout(() => {
+      requestTimer = 0;
+      if (!visible || hoverBucket !== bucket) return;
+      requestedAt.set(bucket, performance.now());
+      send("previewFrame", bucket * BUCKET_SECONDS);
+    }, REQUEST_DEBOUNCE_MS);
+  };
+
+  const hide = () => {
+    visible = false;
+    hoverBucket = -1;
+    window.clearTimeout(requestTimer);
+    tooltip.classList.remove("visible");
+    tick.classList.remove("visible");
+  };
+
+  const move = clientX => {
+    const durationMs = Number(state.durationMs) || 0;
+    if (!(durationMs > 0) || (wideQuery && !wideQuery.matches) || row.closest(".chrome-hidden")) {
+      hide();
+      return;
+    }
+    syncOwner();
+    const seekRect = seek.getBoundingClientRect();
+    const rowRect = row.getBoundingClientRect();
+    // Same geometry as the range thumb: its centre runs from 8px to width - 8px.
+    const start = seekRect.left + 8;
+    const span = Math.max(1, seekRect.width - 16);
+    const fraction = Math.max(0, Math.min(1, (clientX - start) / span));
+    const x = start + fraction * span - rowRect.left;
+    const positionMs = fraction * durationMs;
+    pill.textContent = formatTime(positionMs);
+    const bucket = Math.floor(positionMs / 1000 / BUCKET_SECONDS);
+    if (bucket !== hoverBucket) {
+      hoverBucket = bucket;
+      showFrame(bucket);
+      requestFrame(bucket);
+    }
+    const width = tooltip.offsetWidth;
+    const maxLeft = Math.max(0, rowRect.width - width);
+    tooltip.style.transform = `translateX(${Math.round(Math.max(0, Math.min(maxLeft, x - width / 2)))}px)`;
+    tick.style.transform = `translateX(${Math.round(x - 1)}px)`;
+    tick.style.top = `${Math.round(seekRect.top - rowRect.top + seekRect.height / 2)}px`;
+    tooltip.style.bottom = `${Math.round(rowRect.bottom - seekRect.top + 4)}px`;
+    if (!visible) {
+      visible = true;
+      tooltip.classList.add("visible");
+      tick.classList.add("visible");
+    }
+  };
+
+  seek.addEventListener("pointermove", event => move(event.clientX));
+  seek.addEventListener("pointerdown", event => move(event.clientX));
+  seek.addEventListener("pointerleave", hide);
+  seek.addEventListener("blur", hide);
+
+  window.playerPreviewFrame = (seconds, dataUrl) => {
+    try {
+      if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) return;
+      const bucket = Math.round(Number(seconds) / BUCKET_SECONDS);
+      if (!Number.isFinite(bucket)) return;
+      frames.delete(bucket);
+      frames.set(bucket, dataUrl);
+      while (frames.size > MAX_CACHED_FRAMES) frames.delete(frames.keys().next().value);
+      if (visible && bucket === hoverBucket) showFrame(bucket);
+    } catch (_) {
+      // A bad frame must never break the controls.
+    }
+  };
+
+  return { hide };
+})();
+
 let preMuteVolumeLevel = 1.0;
 
 volumeButton.addEventListener("click", () => {
@@ -4048,13 +4216,58 @@ document.addEventListener("keydown", event => {
 // control bar; the pointer can travel from the icon onto the panel without it closing.
 // Clicking the buttons keeps its old behaviour (mute, open the full panel, play next).
 // Everything is driven from the existing `state` fields and the existing `send` commands.
+// Netflix-style +/-10 s feedback (button or arrow keys): a translucent circle with the
+// matching icon on that side of the picture, shown at once and faded out over ~600 ms
+// (a new press restarts it), and the clicked button's arrow turning ~40 degrees.
+window.__morrowSeekFeedback = (() => {
+  const make = side => {
+    const node = document.createElement("div");
+    node.className = `seek-indicator seek-indicator-${side}`;
+    node.setAttribute("aria-hidden", "true");
+    node.innerHTML = `<svg><use href="#icon-${side === "back" ? "replay10" : "forward10"}"></use></svg>`;
+    root.appendChild(node);
+    return node;
+  };
+  const nodes = {};
+  const fades = {};
+  const spins = {};
+  return offsetMs => {
+    try {
+      if (!window.matchMedia || !window.matchMedia("(min-width: 761px)").matches) return;
+      const side = offsetMs < 0 ? "back" : "forward";
+      const node = nodes[side] || (nodes[side] = make(side));
+      if (fades[side]) fades[side].cancel();
+      fades[side] = node.animate([{ opacity: 1 }, { opacity: 1, offset: 0.15 }, { opacity: 0 }], {
+        duration: prefersReducedMotion ? 1 : 700,
+        easing: "ease-out",
+        fill: "forwards",
+      });
+      const icon = document.querySelector(
+        `.transport-controls .action[data-command="${side === "back" ? "seekBack" : "seekForward"}"] svg`,
+      );
+      if (icon && !prefersReducedMotion) {
+        if (spins[side]) spins[side].cancel();
+        spins[side] = icon.animate(
+          [{ transform: "rotate(0deg)" }, { transform: `rotate(${side === "back" ? -40 : 40}deg)` }],
+          { duration: 300, easing: "ease-out" },
+        );
+      }
+    } catch (_) {
+      // Purely cosmetic; never let it break a seek.
+    }
+  };
+})();
+
 window.__morrowHoverPopovers = (() => {
   const desktopQuery = window.matchMedia ? window.matchMedia("(min-width: 1001px)") : null;
   // Open only after the pointer rests on a button, so sliding along the bar
   // doesn't pop panels open one after another. Volume is a small box, so it's quicker.
   const OPEN_DELAY_MS = 450;
   const VOLUME_OPEN_DELAY_MS = 200;
-  const CLOSE_DELAY_MS = 300;
+  // Leaving the button or the panel only closes it after this long; entering either again
+  // cancels it. The open panel "wins" for that time: other buttons crossed on the way up
+  // don't start their own dwell until it has really closed.
+  const CLOSE_DELAY_MS = 350;
   const KEEP_ALIVE_MS = 1000;
   const EDGE_MARGIN_PX = 16;
   const ANCHOR_GAP_PX = 10;
@@ -4071,6 +4284,7 @@ window.__morrowHoverPopovers = (() => {
   const signatures = {};
   let openKind = "";
   let pendingKind = "";
+  let hoveredKind = "";  // button the pointer is on right now (mouse only)
   let openTimer = 0;
   let closeTimer = 0;
   let hideTimer = 0;
@@ -4079,6 +4293,10 @@ window.__morrowHoverPopovers = (() => {
   let volumeSendAt = 0;
   let episodeSeasonView = null;
   let showSeasonList = false;
+  // Episodes panel: the row the pointer last rested on, and a row the user clicked open.
+  let episodeHoverKey = "";
+  let episodePinnedKey = "";
+  let episodeHoverTimer = 0;
   // A popover opened (or kept) by a click stays until the user clicks outside it,
   // clicks its button again or presses Esc.
   let pinned = false;
@@ -4467,32 +4685,52 @@ window.__morrowHoverPopovers = (() => {
     return item.isWatched ? 1 : 0;
   };
 
+  const episodeKey = item => String(item.id || `${item.season}:${item.episode}:${item.index}`);
+
+  // Expands/collapses rows while keeping `anchorRow` where it is on screen, so rows above it
+  // growing or shrinking never slide a different row under the pointer.
+  const applyEpisodeExpansion = (list, anchorRow) => {
+    const before = anchorRow ? anchorRow.getBoundingClientRect().top : 0;
+    list.querySelectorAll(".hp-ep-row").forEach(row => {
+      const key = row.dataset.key || "";
+      row.classList.toggle("expanded", key === episodeHoverKey || key === episodePinnedKey);
+    });
+    if (anchorRow) {
+      const after = anchorRow.getBoundingClientRect().top;
+      if (Math.abs(after - before) > 0.5) list.scrollTop += after - before;
+    }
+  };
+
+  const playEpisodeItem = item => {
+    if (item.isCurrent) return;
+    close(true);
+    send("selectEpisode", Number(item.index) || 0);
+  };
+
   const renderEpisodes = pop => {
     pop.textContent = "";
+    window.clearTimeout(episodeHoverTimer);
     const seasons = seasonsList();
     const header = el("div", "hp-episodes-header");
+    const showTitle = state.title || state.episodesPanelTitle || "Episodes";
     if (showSeasonList && seasons.length > 1) {
-      const back = el("button", "hp-season-back");
-      back.type = "button";
-      back.appendChild(icon("icon-back", "hp-back-icon"));
-      back.appendChild(el("span", "", state.title || state.episodesPanelTitle || "Episodes"));
-      back.addEventListener("click", event => {
-        event.stopPropagation();
-        showSeasonList = false;
-        renderEpisodes(pop);
-        place("episodes");
-      });
-      header.appendChild(back);
+      // Season picker: the show title on top, one row per season.
+      header.appendChild(el("h3", "hp-title", showTitle));
       pop.appendChild(header);
-      const list = el("div", "hp-episode-list");
+      const list = el("div", "hp-episode-list hp-season-list");
       const active = activeEpisodeSeason();
       seasons.forEach(season => {
-        const row = el("button", `hp-season-row${Number(season.season) === active ? " selected" : ""}`, season.label || `Season ${season.season}`);
+        const row = el("button", `hp-season-row${Number(season.season) === active ? " selected" : ""}`);
         row.type = "button";
+        row.appendChild(el("span", "hp-season-name", season.label || `Season ${season.season}`));
+        const count = episodeItemsList().filter(item => Number(item.season) === Number(season.season)).length;
+        if (count > 0) row.appendChild(el("span", "hp-season-count", `${count} Episodes`));
         row.addEventListener("click", event => {
           event.stopPropagation();
           episodeSeasonView = Number(season.season);
           showSeasonList = false;
+          episodeHoverKey = "";
+          episodePinnedKey = "";
           renderEpisodes(pop);
           place("episodes");
         });
@@ -4502,18 +4740,23 @@ window.__morrowHoverPopovers = (() => {
       return;
     }
 
-    header.appendChild(el("h3", "hp-title", state.title || state.episodesPanelTitle || "Episodes"));
     const season = activeEpisodeSeason();
     if (seasons.length > 1 && season != null) {
-      const seasonButton = el("button", "hp-season-button", seasonLabel(season));
-      seasonButton.type = "button";
-      seasonButton.addEventListener("click", event => {
+      // Several seasons: the header is a "< Season N" control that opens the season list.
+      const back = el("button", "hp-season-back");
+      back.type = "button";
+      back.setAttribute("aria-label", `${seasonLabel(season)}, choose season`);
+      back.appendChild(icon("icon-chevron-left", "hp-back-icon"));
+      back.appendChild(el("span", "", seasonLabel(season)));
+      back.addEventListener("click", event => {
         event.stopPropagation();
         showSeasonList = true;
         renderEpisodes(pop);
         place("episodes");
       });
-      header.appendChild(seasonButton);
+      header.appendChild(back);
+    } else {
+      header.appendChild(el("h3", "hp-title", showTitle));
     }
     pop.appendChild(header);
 
@@ -4526,42 +4769,56 @@ window.__morrowHoverPopovers = (() => {
         : (state.noEpisodesLabel || "No episodes available")));
     }
     items.forEach(item => {
+      const key = episodeKey(item);
       const row = el("div", `hp-ep-row${item.isCurrent ? " current" : ""}`);
-      const head = el("button", "hp-ep-head");
-      head.type = "button";
+      row.dataset.key = key;
+      const head = el("div", "hp-ep-head");
       head.appendChild(el("span", "hp-ep-number", episodeNumberText(item)));
-      head.appendChild(el("span", "hp-ep-title", item.title || item.code || "Episode"));
-      const bar = el("span", "hp-ep-progress");
-      const fill = el("span", "hp-ep-progress-fill");
-      fill.style.width = `${Math.round(episodeProgress(item) * 100)}%`;
-      bar.appendChild(fill);
-      head.appendChild(bar);
+      const title = el("button", "hp-ep-title", item.title || item.code || "Episode");
+      title.type = "button";
+      head.appendChild(title);
+      const progress = episodeProgress(item);
+      if (progress > 0.005) {
+        const bar = el("span", "hp-ep-progress");
+        const fill = el("span", "hp-ep-progress-fill");
+        fill.style.width = `${Math.round(progress * 1000) / 10}%`;
+        bar.appendChild(fill);
+        head.appendChild(bar);
+      } else {
+        head.appendChild(el("span", "hp-ep-progress-spacer"));
+      }
       row.appendChild(head);
 
       const detail = el("div", "hp-ep-detail");
       const blurred = state.blurUnwatchedEpisodes && !item.isWatched && !item.isCurrent;
       const thumb = el("button", `hp-ep-thumb${blurred ? " blurred" : ""}${item.thumbnail ? "" : " empty"}`);
       thumb.type = "button";
+      thumb.setAttribute("aria-label", item.isCurrent ? "Now Playing" : `Play ${item.title || "episode"}`);
       if (item.thumbnail) {
         const image = el("img");
         image.alt = "";
         image.loading = "lazy";
+        image.addEventListener("error", () => thumb.classList.add("empty"));
         setImageSource(image, item.thumbnail);
         thumb.appendChild(image);
       }
-      const badge = el("span", item.isCurrent ? "hp-now-playing" : "hp-play-badge");
       if (item.isCurrent) {
-        badge.appendChild(el("span", "hp-eq", ""));
-        badge.appendChild(el("span", "", state.playingLabel === "Playing" || !state.playingLabel ? "Now Playing" : state.playingLabel));
+        const badge = el("span", "hp-now-playing");
+        const eq = el("span", "hp-eq");
+        for (let bar = 0; bar < 3; bar += 1) eq.appendChild(el("i", ""));
+        badge.appendChild(eq);
+        badge.appendChild(el("span", "", "Now Playing"));
+        thumb.appendChild(badge);
       } else {
+        const badge = el("span", "hp-play-badge");
         badge.appendChild(icon("icon-play", "hp-play-icon"));
+        thumb.appendChild(badge);
       }
-      thumb.appendChild(badge);
       detail.appendChild(thumb);
       const overview = String(item.overview || "").trim();
       const released = String(item.released || "").trim();
       const copy = el("div", "hp-ep-copy");
-      // Only a real description goes in the big text; the air date is a small grey line.
+      // Only a real description goes in the main text; the air date is a small grey line.
       if (overview && overview !== released) {
         copy.appendChild(el("p", `hp-ep-overview${blurred ? " blurred" : ""}`, overview));
       }
@@ -4569,18 +4826,42 @@ window.__morrowHoverPopovers = (() => {
       detail.appendChild(copy);
       row.appendChild(detail);
 
+      const playFrom = target => target.addEventListener("click", event => {
+        event.stopPropagation();
+        playEpisodeItem(item);
+      });
+      playFrom(title);
+      playFrom(thumb);
+      // Clicking the rest of the row opens it (and keeps it open); a second click closes it.
       row.addEventListener("click", event => {
         event.stopPropagation();
-        if (item.isCurrent) return;
-        close(true);
-        send("selectEpisode", Number(item.index) || 0);
+        window.clearTimeout(episodeHoverTimer);
+        episodePinnedKey = episodePinnedKey === key ? "" : key;
+        episodeHoverKey = key;
+        applyEpisodeExpansion(list, row);
+        if (episodePinnedKey === key) row.scrollIntoView({ block: "nearest" });
       });
+      // Resting on a row opens it; it stays open until another row is hovered.
+      row.addEventListener("pointerenter", () => {
+        window.clearTimeout(episodeHoverTimer);
+        if (episodeHoverKey === key) return;
+        episodeHoverTimer = window.setTimeout(() => {
+          if (!row.isConnected) return;
+          episodeHoverKey = key;
+          applyEpisodeExpansion(list, row);
+        }, 160);
+      });
+      row.addEventListener("pointerleave", () => window.clearTimeout(episodeHoverTimer));
       list.appendChild(row);
     });
     pop.appendChild(list);
+    applyEpisodeExpansion(list, null);
+    // Bring the episode that's playing into view (pop is laid out by the time this runs).
     window.requestAnimationFrame(() => {
       const current = list.querySelector(".hp-ep-row.current");
-      if (current) list.scrollTop = Math.max(0, current.offsetTop - list.clientHeight + current.offsetHeight);
+      if (!current) return;
+      const target = current.offsetTop - Math.max(0, (list.clientHeight - current.offsetHeight) / 2);
+      list.scrollTop = Math.max(0, target);
     });
   };
 
@@ -4633,23 +4914,34 @@ window.__morrowHoverPopovers = (() => {
     const rowRect = row.getBoundingClientRect();
     const anchorRect = anchor.getBoundingClientRect();
     const viewportWidth = window.innerWidth;
-    const bottom = Math.max(EDGE_MARGIN_PX, window.innerHeight - rowRect.top + ANCHOR_GAP_PX);
+    // Episodes (Netflix): the timeline hides and the panel comes down to just above the
+    // icons, 10px (at 1568 wide) from the right edge.
+    const unit = window.innerWidth / 1568;
+    const anchorMiddle = anchorRect.top + anchorRect.height / 2;
+    const bottom = kind === "episodes"
+      ? Math.max(EDGE_MARGIN_PX, window.innerHeight - anchorMiddle + 22 * unit)
+      : Math.max(EDGE_MARGIN_PX, window.innerHeight - rowRect.top + ANCHOR_GAP_PX);
     pop.style.bottom = `${bottom}px`;
     pop.style.setProperty("--hp-bridge", `${Math.max(4, anchorRect.top - (window.innerHeight - bottom)) + 4}px`);
     if (kind === "episodes") {
       // Freeze the height so rows expanding on hover don't move the panel's top edge
-      // out from under the pointer (the panel is anchored at its bottom).
-      pop.style.height = "";
-      pop.style.height = `${pop.offsetHeight}px`;
+      // out from under the pointer (the panel is anchored at its bottom). Switching to the
+      // season list and back keeps the same size for the same reason; open() resets it.
+      if (!pop.style.height) pop.style.height = `${pop.offsetHeight}px`;
     }
     const width = pop.offsetWidth;
     const center = anchorRect.left + anchorRect.width / 2;
     let left;
     if (kind === "volume") left = center - width / 2;
     else if (kind === "next") left = center - width * 0.62;
+    else if (kind === "episodes") left = viewportWidth - Math.round(10 * unit) - width;
     else left = viewportWidth - EDGE_MARGIN_PX - width;
-    left = Math.max(EDGE_MARGIN_PX, Math.min(viewportWidth - EDGE_MARGIN_PX - width, left));
+    if (kind !== "episodes") left = Math.max(EDGE_MARGIN_PX, Math.min(viewportWidth - EDGE_MARGIN_PX - width, left));
     pop.style.left = `${Math.round(left)}px`;
+    // Widen the bridge so it also spans the button when the button sits past the panel's edge.
+    // (8px of slack each side: the button grows on hover and its corners are rounded.)
+    pop.style.setProperty("--hp-bridge-left", `${Math.round(Math.min(0, anchorRect.left - 8 - left))}px`);
+    pop.style.setProperty("--hp-bridge-right", `${Math.round(Math.min(0, (left + width) - anchorRect.right - 8))}px`);
   };
 
   const stopKeepAlive = () => {
@@ -4677,17 +4969,21 @@ window.__morrowHoverPopovers = (() => {
     if (kind === "episodes") {
       episodeSeasonView = null;
       showSeasonList = false;
+      episodeHoverKey = "";
+      episodePinnedKey = "";
     }
     if ((kind === "episodes" || kind === "next") && state.showEpisodes && episodeItemsList().length === 0) {
       // Same request the Episodes button makes: loads the season list if it isn't there yet.
       send("episodes", 0);
     }
     const pop = ensurePopover(kind);
+    pop.style.height = "";
     renderKind(kind, true);
     pop.hidden = false;
     place(kind);
     openKind = kind;
     anchors[kind]?.classList.add("popover-open");
+    root.classList.toggle("episodes-popover-open", kind === "episodes");
     window.requestAnimationFrame(() => {
       if (openKind === kind) pop.classList.add("visible");
     });
@@ -4713,6 +5009,7 @@ window.__morrowHoverPopovers = (() => {
     const kind = openKind;
     if (!kind) return;
     openKind = "";
+    root.classList.remove("episodes-popover-open");
     stopKeepAlive();
     const pop = popovers[kind];
     anchors[kind]?.classList.remove("popover-open");
@@ -4737,6 +5034,9 @@ window.__morrowHoverPopovers = (() => {
       closeTimer = 0;
       return;
     }
+    // Another panel is open (maybe closing): it keeps priority. If it does close while the
+    // pointer rests here, the close timer starts this button's dwell then.
+    if (openKind) return;
     if (pendingKind === kind && openTimer) return;
     window.clearTimeout(openTimer);
     pendingKind = kind;
@@ -4750,7 +5050,11 @@ window.__morrowHoverPopovers = (() => {
     pendingKind = "";
     if (!openKind || pinned) return;
     window.clearTimeout(closeTimer);
-    closeTimer = window.setTimeout(() => close(false, true), CLOSE_DELAY_MS);
+    closeTimer = window.setTimeout(() => {
+      const closedKind = openKind;
+      close(false, true);
+      if (hoveredKind && hoveredKind !== closedKind && !openTimer) scheduleOpen(hoveredKind);
+    }, CLOSE_DELAY_MS);
   };
 
   Object.entries(anchors).forEach(([kind, anchor]) => {
@@ -4759,12 +5063,24 @@ window.__morrowHoverPopovers = (() => {
       if (event.pointerType && event.pointerType !== "mouse") return;
       // Checked again when the dwell ends (open() bails if the bar is hidden by then),
       // so a pointer that lands while the controls are fading back in still counts.
+      hoveredKind = kind;
       if (!isDesktop()) return;
       scheduleOpen(kind);
     });
     anchor.addEventListener("pointerleave", event => {
       if (event.pointerType && event.pointerType !== "mouse") return;
+      if (hoveredKind === kind) hoveredKind = "";
       if (volumeDragging) return;
+      // Leaving a button that isn't the open panel's must not start closing that panel
+      // (the pointer is just crossing it on the way up); only drop its own pending dwell.
+      if (openKind && openKind !== kind) {
+        if (pendingKind === kind) {
+          window.clearTimeout(openTimer);
+          openTimer = 0;
+          pendingKind = "";
+        }
+        return;
+      }
       scheduleClose();
     });
     // Volume keeps its click job (mute); its box stays open and follows the new level.
@@ -4842,7 +5158,13 @@ window.__morrowHoverPopovers = (() => {
         paintVolume();
         return;
       }
-      if (renderKind(openKind, false)) place(openKind);
+      const pop = popovers[openKind];
+      // A panel opened while its list was still loading grows to fit once the list arrives.
+      const wasPlaceholder = Boolean(pop && pop.querySelector(".hp-empty"));
+      if (renderKind(openKind, false)) {
+        if (wasPlaceholder) pop.style.height = "";
+        place(openKind);
+      }
     },
   };
 })();

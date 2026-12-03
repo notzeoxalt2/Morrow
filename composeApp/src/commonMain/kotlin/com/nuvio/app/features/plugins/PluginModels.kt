@@ -83,6 +83,8 @@ data class PluginManifestScraper(
     val limited: Boolean? = null,
     /** "season-local", "absolute", or "anilist-entry" for anime episode coordinates. */
     val animeEpisodeNumbering: String? = null,
+    /** Display tags from the manifest, e.g. "cartoon". */
+    val tags: List<String>? = null,
 )
 
 data class PluginRepositoryItem(
@@ -111,6 +113,7 @@ data class PluginScraper(
     val contentLanguage: List<String> = emptyList(),
     val formats: List<String>? = null,
     val animeEpisodeNumbering: String? = null,
+    val tags: List<String> = emptyList(),
     val code: String,
 ) {
     fun supportsType(type: String): Boolean {
@@ -153,6 +156,7 @@ internal fun PluginScraper.retainCachedCodeAfterLoadFailure(
     contentLanguage = manifestScraper.contentLanguage ?: emptyList(),
     formats = manifestScraper.formats ?: manifestScraper.supportedFormats,
     animeEpisodeNumbering = manifestScraper.animeEpisodeNumbering,
+    tags = manifestScraper.tags.orEmpty(),
 )
 
 /** True when this scraper declares Anime support or has a recognizable Anime adapter identity. */
@@ -422,6 +426,7 @@ internal data class StoredPluginScraper(
     val contentLanguage: List<String> = emptyList(),
     val formats: List<String>? = null,
     val animeEpisodeNumbering: String? = null,
+    val tags: List<String> = emptyList(),
     val code: String? = null,
 )
 
@@ -463,6 +468,7 @@ internal fun PluginScraper.toStoredPluginScraper(): StoredPluginScraper =
         contentLanguage = contentLanguage,
         formats = formats,
         animeEpisodeNumbering = animeEpisodeNumbering,
+        tags = tags,
         code = null,
     )
 
@@ -487,6 +493,7 @@ internal fun StoredPluginScraper.restorePluginScraper(
             contentLanguage = contentLanguage,
             formats = formats,
             animeEpisodeNumbering = animeEpisodeNumbering,
+            tags = tags,
             code = resolvedCode,
         ),
         requiresMigration = code != null,

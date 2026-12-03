@@ -62,13 +62,15 @@ actual object LocalStreamProxy {
     actual fun isRunning(): Boolean = isStarted && boundPort > 0 && serverSocket?.isClosed == false
 
     actual fun wrapUrl(targetUrl: String, headers: Map<String, String>?): String {
-        if (headers.isNullOrEmpty() || targetUrl.isBlank()) return targetUrl
+        if (targetUrl.isBlank()) return targetUrl
+        // Hosts that ignore Range always go through the proxy so its download-ahead cache can make them seekable.
+        if (headers.isNullOrEmpty() && !com.nuvio.app.features.streams.isKnownUnseekableUrl(targetUrl)) return targetUrl
         if (boundPort > 0 && (targetUrl.startsWith("http://127.0.0.1:$boundPort/stream?") || targetUrl.startsWith("http://localhost:$boundPort/stream?"))) return targetUrl
         val port = start()
         if (port <= 0) return targetUrl
 
         val encodedUrl = URLEncoder.encode(targetUrl, "UTF-8")
-        val encodedHeaders = encodeHeaders(headers)
+        val encodedHeaders = encodeHeaders(headers.orEmpty())
         return "http://127.0.0.1:$port/stream?url=$encodedUrl&h=$encodedHeaders"
     }
 
@@ -243,7 +245,20 @@ actual object LocalStreamProxy {
             reqBuilder.header("Range", rangeHeader)
         }
 
-        httpClient.newCall(reqBuilder.build()).execute().use { upstreamResp ->
+        val isHeadRequest = method.equals("HEAD", ignoreCase = true)
+        // Download-ahead cache for hosts that ignore Range. Normal range-capable streams only pay
+        // a map lookup here (and a status-code check below).
+        if (!isManifestRoute && runCatching { SeekAheadCache.isCacheMode(targetUrl, headers) }.getOrDefault(false) &&
+            SeekAheadCache.serve(socket.getOutputStream(), method, targetUrl, headers, rangeHeader, httpClient, null)
+        ) return
+
+        val upstreamCall = httpClient.newCall(reqBuilder.build()).execute()
+        if (!isManifestRoute && !isHeadRequest &&
+            runCatching { SeekAheadCache.shouldSwitch(targetUrl, rangeHeader, upstreamCall) }.getOrDefault(false) &&
+            SeekAheadCache.serve(socket.getOutputStream(), method, targetUrl, headers, rangeHeader, httpClient, upstreamCall)
+        ) return
+
+        upstreamCall.use { upstreamResp ->
         val code = upstreamResp.code
         val message = upstreamResp.message.ifBlank { "OK" }
         val contentType = upstreamResp.header("Content-Type", "").orEmpty()

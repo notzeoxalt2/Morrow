@@ -575,7 +575,7 @@ internal fun PlayerScreenRuntime.seekOrSwitchForSeek(targetMs: Long, force: Bool
                 title = title,
             )
         }
-        NuvioToastController.show("This source can't skip ahead. Looking for one that can\u2026")
+        NuvioToastController.show("Downloading ahead to reach that point\u2026")
         return false
     }
     switchToSource(best)

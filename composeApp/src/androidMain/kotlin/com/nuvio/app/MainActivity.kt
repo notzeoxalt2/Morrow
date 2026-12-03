@@ -226,6 +226,8 @@ open class MainActivity : AppCompatActivity() {
         P2pStreamingEngine.initialize(applicationContext)
         ExternalPlayerPlatform.initialize(applicationContext)
         SubtitleFileCache.initialize(applicationContext)
+        com.nuvio.app.features.player.SeekAheadCache.rootDirOverride =
+            java.io.File(applicationContext.cacheDir, "morrow-seek-cache")
         ProfileStorage.initialize(applicationContext)
         AvatarStorage.initialize(applicationContext)
         ProfilePinCacheStorage.initialize(applicationContext)

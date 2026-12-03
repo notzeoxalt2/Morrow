@@ -390,6 +390,7 @@ object StreamsRepository {
             repositories = pluginUiState.repositories,
             groupByRepository = false,
         ).prioritizeStreamLookups(animeFirst = isAnime)
+            .cartoonProvidersFirst(isCartoon = !isAnime && meta?.genres.isAnimationGenre())
 
         val offlineAnimeGroups = emptyList<AddonStreamGroup>()
         // Two sections, each loading its best 12 providers at a time. Running every provider at once
