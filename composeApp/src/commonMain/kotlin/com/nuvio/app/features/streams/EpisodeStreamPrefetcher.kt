@@ -315,7 +315,8 @@ object EpisodeStreamPrefetcher {
     ): List<EpisodeTarget> {
         val targets = mutableListOf<EpisodeTarget>()
 
-        for (offset in 1..2) {
+        // Next three episodes, so "Next Ep." keeps being instant through a binge.
+        for (offset in 1..3) {
             val targetEp = currentEpisode + offset
 
             // 1. Try to find in metaVideos
@@ -492,8 +493,10 @@ object EpisodeStreamPrefetcher {
             val providerGroups = pluginScrapers.toPluginProviderGroups(
                 repositories = pluginUiState.repositories,
                 groupByRepository = false,
-            )
-            val semaphore = Semaphore(MAX_CONCURRENT_PLUGIN_STREAM_LOOKUPS)
+            ).prioritizeStreamLookups()
+            // Background while something is playing: a few providers at a time (best first),
+            // so it never competes with the episode on screen.
+            val semaphore = Semaphore(BACKGROUND_PREFETCH_CONCURRENCY)
             providerGroups.flatMap { pGroup ->
                 pGroup.scrapers.map { scraper ->
                     scope.launch {
@@ -615,3 +618,6 @@ object EpisodeStreamPrefetcher {
         }
     }
 }
+
+/** Providers run at once while preloading upcoming episodes during playback. */
+private const val BACKGROUND_PREFETCH_CONCURRENCY = 3
