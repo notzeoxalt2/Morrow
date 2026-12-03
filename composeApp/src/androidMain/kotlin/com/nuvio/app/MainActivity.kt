@@ -111,6 +111,11 @@ private object AndroidPlatformInitializer {
 }
 
 /** The TV APK (device flavor "tv") always runs the TV UI, even on boxes without the leanback feature. */
+internal fun android.content.Context.isLiteBuild(): Boolean = runCatching {
+    val info = packageManager.getApplicationInfo(packageName, android.content.pm.PackageManager.GET_META_DATA)
+    info.metaData?.getString("morrow.deviceMode") == "lite"
+}.getOrDefault(false)
+
 internal fun android.content.Context.isTvBuild(): Boolean = runCatching {
     val info = packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA)
     info.metaData?.getString("morrow.deviceMode") == "tv"
@@ -137,8 +142,12 @@ open class MainActivity : AppCompatActivity() {
         getSystemService(ActivityManager::class.java)?.let { activityManager ->
             val memoryInfo = ActivityManager.MemoryInfo()
             activityManager.getMemoryInfo(memoryInfo)
-            AndroidDeviceEnvironment.isLowEnd = activityManager.isLowRamDevice ||
+            AndroidDeviceEnvironment.isLowEnd = isLiteBuild() || activityManager.isLowRamDevice ||
                 memoryInfo.totalMem <= 3L * 1024L * 1024L * 1024L
+            // Low-end phones: fewer providers at once so the phone stays responsive.
+            if (AndroidDeviceEnvironment.isLowEnd) {
+                com.nuvio.app.features.plugins.PluginConcurrency.limit = 6
+            }
             Log.i(
                 "MorrowStartup",
                 "activity_created sdk=${Build.VERSION.SDK_INT} lowRam=${activityManager.isLowRamDevice} " +

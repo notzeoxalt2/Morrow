@@ -44,6 +44,15 @@ object AndroidAppUpdaterPlatform {
 
     fun getSupportedAbis(): List<String> = Build.SUPPORTED_ABIS?.toList().orEmpty()
 
+    /** "phone", "tv" or "lite", from the build's manifest. */
+    fun deviceMode(): String = appContext?.let { context ->
+        runCatching {
+            context.packageManager
+                .getApplicationInfo(context.packageName, android.content.pm.PackageManager.GET_META_DATA)
+                .metaData?.getString("morrow.deviceMode")
+        }.getOrNull()
+    } ?: "phone"
+
     fun isTvBuild(): Boolean = appContext?.let { context ->
         runCatching {
             context.packageManager

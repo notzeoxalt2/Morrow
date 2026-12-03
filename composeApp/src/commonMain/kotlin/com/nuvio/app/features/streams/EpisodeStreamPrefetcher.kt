@@ -40,6 +40,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -202,6 +203,34 @@ object EpisodeStreamPrefetcher {
         playTargetJob?.cancel()
         playTargetJob = null
         playTargetKey = null
+    }
+
+    /**
+     * Fresh start: once watch history is loaded, warm the streams of the most recent unfinished
+     * Continue Watching item. Runs once per launch and never blocks the UI.
+     */
+    private var warmedContinueWatching = false
+
+    fun warmContinueWatching() {
+        if (warmedContinueWatching) return
+        warmedContinueWatching = true
+        scope.launch {
+            val entry = withTimeoutOrNull(15_000L) {
+                com.nuvio.app.features.watchprogress.WatchProgressRepository.uiState
+                    .first { state -> state.entries.isNotEmpty() }
+                    .entries
+                    .filter { !it.isCompleted && it.videoId.isNotBlank() }
+                    .maxByOrNull { it.lastUpdatedEpochMs }
+            } ?: return@launch
+            prefetchPlayTarget(
+                type = entry.contentType.ifBlank { entry.parentMetaType },
+                videoId = entry.videoId,
+                parentMetaId = entry.parentMetaId,
+                season = entry.seasonNumber,
+                episode = entry.episodeNumber,
+                fallbackTitle = entry.title,
+            )
+        }
     }
 
     /**

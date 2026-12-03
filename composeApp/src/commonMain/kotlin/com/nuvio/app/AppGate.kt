@@ -105,6 +105,9 @@ internal suspend fun warmProfileBoundRepositories() {
                 kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                     kotlinx.coroutines.delay(800)
                     runCatching { com.nuvio.app.features.plugins.PluginRepository.initialize() }
+                    // Fresh start: look up streams for what the viewer will most likely play next
+                    // (the top Continue Watching item), so tapping it shows streams at once.
+                    runCatching { com.nuvio.app.features.streams.EpisodeStreamPrefetcher.warmContinueWatching() }
                 }
                 val collectionInitialization = async { CollectionRepository.initialize() }
                 listOf(

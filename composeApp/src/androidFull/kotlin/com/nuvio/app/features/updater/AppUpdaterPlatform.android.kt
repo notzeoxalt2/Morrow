@@ -22,8 +22,16 @@ actual object AppUpdaterPlatform {
             preferredNameFragments = AndroidAppUpdaterPlatform.getSupportedAbis(),
             fallbackNameFragments = listOf("universal", "all"),
             // Phone and TV are separate APKs in the same release: "...-tv-..." assets are TV builds.
-            excludedNameFragments = if (AndroidAppUpdaterPlatform.isTvBuild()) emptyList() else listOf("-tv-", "-tv.", "_tv_"),
-            requiredNameFragments = if (AndroidAppUpdaterPlatform.isTvBuild()) listOf("-tv-", "-tv.", "_tv_") else emptyList(),
+            // Same release carries phone, TV ("-tv-") and Lite ("-lite-") APKs; each build only takes its own.
+            excludedNameFragments = when (AndroidAppUpdaterPlatform.deviceMode()) {
+                "tv", "lite" -> emptyList()
+                else -> listOf("-tv-", "-tv.", "_tv_", "-lite-", "-lite.")
+            },
+            requiredNameFragments = when (AndroidAppUpdaterPlatform.deviceMode()) {
+                "tv" -> listOf("-tv-", "-tv.", "_tv_")
+                "lite" -> listOf("-lite-", "-lite.")
+                else -> emptyList()
+            },
         )
 
     actual val currentVersionName: String = AppVersionConfig.VERSION_NAME
