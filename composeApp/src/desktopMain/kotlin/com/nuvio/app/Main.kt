@@ -51,6 +51,7 @@ private const val MacosDarkAquaAppearance = "NSAppearanceNameDarkAqua"
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
+    installCrashLog()
     // Desktop has the cores and memory to query every provider in parallel.
     // Same as phones: 12 at a time so the best providers (started first) get the bandwidth
     // instead of 24 fighting over it and slow ones like 4KHDHub timing out.
@@ -302,3 +303,31 @@ private fun handleDesktopLaunchArgs(args: Array<String>) {
 private fun isDesktopAppUrl(value: String): Boolean =
     value.startsWith("nuvio://", ignoreCase = true) ||
         value.startsWith("stremio://", ignoreCase = true)
+
+
+/**
+ * Write any uncaught error to %LOCALAPPDATA%\Morrow\logs\crash.log (or ~/.morrow/logs) so a crash
+ * leaves evidence. Background-thread errors are logged and the app keeps running.
+ */
+private fun installCrashLog() {
+    val base = System.getenv("LOCALAPPDATA")?.let { java.io.File(it, "Morrow") }
+        ?: java.io.File(System.getProperty("user.home"), ".morrow")
+    val logFile = java.io.File(base, "logs/crash.log")
+    val previous = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+        runCatching {
+            logFile.parentFile?.mkdirs()
+            if (logFile.length() > 2_000_000L) logFile.delete()
+            logFile.appendText(
+                "=== ${java.time.LocalDateTime.now()} thread=${thread.name} ===
+" +
+                    error.stackTraceToString() + "
+",
+            )
+        }
+        // The UI thread can't safely continue after an error; let the default handling run there.
+        if (thread.name.startsWith("AWT-EventQueue") || thread.name == "main") {
+            previous?.uncaughtException(thread, error)
+        }
+    }
+}
