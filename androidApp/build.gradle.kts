@@ -96,10 +96,10 @@ android {
             dimension = "device"
             manifestPlaceholders["morrowDeviceMode"] = "tv"
         }
-        // Lite: phone UI tuned for old/low-RAM phones (e.g. Realme C3); updates only from "-lite-" assets.
-        create("lite") {
+        // Low End: phone UI tuned for old/low-RAM phones (e.g. Realme C3); updates only from "-lowend-" assets.
+        create("lowend") {
             dimension = "device"
-            manifestPlaceholders["morrowDeviceMode"] = "lite"
+            manifestPlaceholders["morrowDeviceMode"] = "lowend"
         }
     }
 

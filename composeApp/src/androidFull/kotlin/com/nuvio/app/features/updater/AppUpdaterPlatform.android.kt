@@ -22,14 +22,14 @@ actual object AppUpdaterPlatform {
             preferredNameFragments = AndroidAppUpdaterPlatform.getSupportedAbis(),
             fallbackNameFragments = listOf("universal", "all"),
             // Phone and TV are separate APKs in the same release: "...-tv-..." assets are TV builds.
-            // Same release carries phone, TV ("-tv-") and Lite ("-lite-") APKs; each build only takes its own.
+            // Same release carries phone, TV ("-tv-") and Low End ("-lowend-") APKs; each build only takes its own.
             excludedNameFragments = when (AndroidAppUpdaterPlatform.deviceMode()) {
-                "tv", "lite" -> emptyList()
-                else -> listOf("-tv-", "-tv.", "_tv_", "-lite-", "-lite.")
+                "tv", "lowend" -> emptyList()
+                else -> listOf("-tv-", "-tv.", "_tv_", "-lowend-", "-lowend.")
             },
             requiredNameFragments = when (AndroidAppUpdaterPlatform.deviceMode()) {
                 "tv" -> listOf("-tv-", "-tv.", "_tv_")
-                "lite" -> listOf("-lite-", "-lite.")
+                "lowend" -> listOf("-lowend-", "-lowend.")
                 else -> emptyList()
             },
         )

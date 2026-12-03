@@ -44,7 +44,7 @@ object AndroidAppUpdaterPlatform {
 
     fun getSupportedAbis(): List<String> = Build.SUPPORTED_ABIS?.toList().orEmpty()
 
-    /** "phone", "tv" or "lite", from the build's manifest. */
+    /** "phone", "tv" or "lowend", from the build's manifest. */
     fun deviceMode(): String = appContext?.let { context ->
         runCatching {
             context.packageManager
