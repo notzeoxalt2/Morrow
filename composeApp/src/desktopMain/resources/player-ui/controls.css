@@ -4251,11 +4251,12 @@ svg {
 }
 .hp-volume:hover .hp-volume-knob { transform: translate(-50%, 50%) scale(1.12); }
 
-/* Audio & subtitles: two scrollable columns, white hairline border */
+/* Audio & subtitles: two scrollable columns, no outline */
 .hp-subtitles {
   width: min(46vw, 880px);
   min-width: 520px;
-  border: 2px solid rgba(255, 255, 255, .92);
+  border: 0;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .55);
   border-radius: 4px;
   padding: clamp(16px, 1.4vw, 26px) clamp(14px, 1.2vw, 22px) 0;
 }
@@ -4325,7 +4326,8 @@ svg {
 .hp-speed {
   width: min(54vw, 880px);
   min-width: 520px;
-  border: 2px solid rgba(255, 255, 255, .92);
+  border: 0;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .55);
   border-radius: 2px;
   padding: clamp(18px, 1.6vw, 30px) clamp(14px, 1.6vw, 30px) clamp(16px, 1.5vw, 28px);
 }
