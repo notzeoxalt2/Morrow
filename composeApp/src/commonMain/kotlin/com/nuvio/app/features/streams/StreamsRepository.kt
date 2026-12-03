@@ -319,16 +319,16 @@ object StreamsRepository {
             )
         } else false
 
-        val cachedSessionStreams = if (!forceRefresh) {
-            StreamSessionCache.get(
-                type = type,
-                videoId = videoId,
-                season = season,
-                episode = episode,
-                parentMetaId = parentMetaId,
-                sourceScope = streamCacheScope,
-            )
-        } else null
+        // Shown at once on refresh too, so the list never goes blank while providers reload.
+        val prefillSessionStreams = StreamSessionCache.get(
+            type = type,
+            videoId = videoId,
+            season = season,
+            episode = episode,
+            parentMetaId = parentMetaId,
+            sourceScope = streamCacheScope,
+        )
+        val cachedSessionStreams = if (!forceRefresh) prefillSessionStreams else null
 
         // Only reuse a finished search as-is when every provider returned streams. A provider
         // that timed out or came back empty last time (e.g. 4KHDHub on a cold start) must be
@@ -448,7 +448,18 @@ object StreamsRepository {
             group.toLoadingStreamGroup().copy(isLoading = group.addonId !in deferredAtStart)
         } + offlineAnimeGroups).distinctBy { it.addonId }
         val initialGroups = StreamAutoPlaySelector.orderAddonStreams(allPlaceholders, installedAddonOrder)
-        val cachedById = cachedSessionStreams?.associateBy { it.addonId }.orEmpty()
+        val cachedById = prefillSessionStreams?.associateBy { it.addonId }.orEmpty()
+        // Reopening a title: providers that already found streams this session aren't asked
+        // again (instant); only empty/failed ones search again. The refresh button asks everyone.
+        val reusedProviderIds: Set<String> = if (forceRefresh) emptySet() else cachedSessionStreams.orEmpty()
+            .filter { it.streams.isNotEmpty() && it.error == null }
+            .map { it.addonId }
+            .toSet()
+        // Groups that will search again start from their cached streams; the first fresh result
+        // replaces them instead of being appended (no duplicates).
+        val replaceOnFirstResult = cachedById.filterValues { it.streams.isNotEmpty() }.keys
+            .minus(reusedProviderIds)
+            .toMutableSet()
         val populatedInitialGroups = initialGroups.map { group ->
             val cached = cachedById[group.addonId]
             if (cached != null && cached.streams.isNotEmpty()) {
@@ -781,6 +792,12 @@ object StreamsRepository {
                         if (providerGroup.addonId !in releasedProviderIds.value) {
                             releasedProviderIds.first { providerGroup.addonId in it }
                         }
+                        if (providerGroup.addonId in reusedProviderIds) {
+                            publishCompletion(
+                                StreamLoadCompletion.PluginScraper(providerGroup.addonId, emptyList(), null),
+                            )
+                            return@launch
+                        }
                         val completion = try {
                         // Only AniList-entry adapters need the installment crosswalk.
                         // Season-local and flat/absolute adapters can begin immediately.
@@ -917,6 +934,11 @@ object StreamsRepository {
                 val completion = withTimeoutOrNull(PROVIDER_COMPLETION_IDLE_TIMEOUT_MS) {
                     completions.receive()
                 }
+                if (completion == null && _uiState.value.deferredProviderIds.isNotEmpty()) {
+                    // Remaining work is providers waiting for "Load more": keep waiting for them
+                    // instead of cancelling (that made Load more do nothing after ~50 s).
+                    continue
+                }
                 if (completion == null) {
                     log.w {
                         "No stream-provider completion arrived for ${PROVIDER_COMPLETION_IDLE_TIMEOUT_MS}ms; " +
@@ -945,10 +967,13 @@ object StreamsRepository {
                                     if (group.addonId != completion.addonId) {
                                         group
                                     } else {
+                                        val base = if (completion.streams.isNotEmpty() &&
+                                            replaceOnFirstResult.remove(completion.addonId)
+                                        ) emptyList() else group.streams
                                         val mergedStreams = if (completion.streams.isEmpty()) {
                                             group.streams
                                         } else {
-                                            (group.streams + completion.streams).sortedForGroupedDisplay()
+                                            (base + completion.streams).sortedForGroupedDisplay()
                                         }
                                         val stillLoading = remaining > 0
                                         val finalError = if (mergedStreams.isEmpty() && !stillLoading) {

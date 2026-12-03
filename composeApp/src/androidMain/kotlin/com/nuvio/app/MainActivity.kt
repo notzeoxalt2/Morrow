@@ -144,10 +144,6 @@ open class MainActivity : AppCompatActivity() {
             activityManager.getMemoryInfo(memoryInfo)
             AndroidDeviceEnvironment.isLowEnd = isLowEndBuild() || activityManager.isLowRamDevice ||
                 memoryInfo.totalMem <= 3L * 1024L * 1024L * 1024L
-            // Low-end phones: fewer providers at once so the phone stays responsive.
-            if (AndroidDeviceEnvironment.isLowEnd) {
-                com.nuvio.app.features.plugins.PluginConcurrency.limit = 6
-            }
             Log.i(
                 "MorrowStartup",
                 "activity_created sdk=${Build.VERSION.SDK_INT} lowRam=${activityManager.isLowRamDevice} " +
