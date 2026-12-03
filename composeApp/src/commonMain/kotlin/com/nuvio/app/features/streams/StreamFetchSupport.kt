@@ -327,14 +327,13 @@ private val movieProvidersLast = setOf(
 )
 
 private val animeProviderRanking = listOf(
-    // First batch (best 12)
-    "anikage", "justanime", "anv", "animex", "anidap", "yumezone", "zokoanime", "aniclover",
-    "anizone", "hianime-site", "subdubanime", "animeparadise",
+    // First batch: the 6 best Hindi-dub providers, then the 6 best others (Hindi shows on top).
+    "animesalt", "animedubhindi", "gokuhd", "piratexplay", "multimovies", "anixohindi",
+    "anikage", "justanime", "anv", "animex", "anidap", "yumezone",
     // Next
-    "zanixcloud", "animegg", "meguanime", "nontongo", "cartoonsarea",
-    "animesalt", "anistream", "kickassanime", "reanime", "recloud", "anipm", "anixohindi",
-    "animedubhindi", "gokuhd", "piratexplay", "multimovies", "toonstream", "anigato",
-    "animeheaven", "saltanime",
+    "zokoanime", "aniclover", "anizone", "hianime-site", "subdubanime", "animeparadise",
+    "toonstream", "saltanime", "zanixcloud", "animegg", "meguanime", "nontongo", "cartoonsarea",
+    "anistream", "kickassanime", "reanime", "recloud", "anipm", "anigato", "animeheaven",
     // Last
     "animedekho", "ag48anime", "animeworld", "123animehub", "anihosts", "fanime", "rareanimes",
     "animevilla", "shonen",
