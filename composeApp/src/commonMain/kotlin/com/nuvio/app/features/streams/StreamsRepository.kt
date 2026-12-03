@@ -932,6 +932,21 @@ object StreamsRepository {
                             )
                         }
                         publishCompletion(completion)
+                        // Per-device score: providers that keep finding nothing here move back.
+                        if (completion is StreamLoadCompletion.PluginScraper) {
+                            val err = completion.error
+                            val mappingIssue = err != null && (err == PLUGIN_ANIME_EPISODE_FORMAT_UNVERIFIED ||
+                                err == PLUGIN_VERIFIED_ANIME_MAPPING_REQUIRED || err.startsWith("Could not match") ||
+                                err.contains("absolute episode", ignoreCase = true))
+                            if (!mappingIssue) {
+                                ProviderHealth.record(
+                                    providerKey = scraper.id.substringAfterLast(':').lowercase(),
+                                    titleKey = "$videoId:${season ?: 0}:${episode ?: 0}",
+                                    found = completion.streams.isNotEmpty(),
+                                    failed = completion.streams.isEmpty() && err != null,
+                                )
+                            }
+                        }
                     }
                 }
             }

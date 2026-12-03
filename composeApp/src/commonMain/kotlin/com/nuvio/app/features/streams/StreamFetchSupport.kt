@@ -351,6 +351,10 @@ private fun PluginScraper.rankId(): String = id.substringAfterLast(':').lowercas
 /** Lower runs earlier. Anime titles use the anime ranking first, then movie providers. */
 private fun PluginScraper.streamLookupPriority(animeTitle: Boolean): Int {
     val key = rankId()
+    return streamLookupBasePriority(key, animeTitle) + ProviderHealth.priorityPenalty(key)
+}
+
+private fun PluginScraper.streamLookupBasePriority(key: String, animeTitle: Boolean): Int {
     val movieIndex = movieProviderRanking.indexOf(key)
     val animeIndex = animeProviderRanking.indexOf(key)
     val movieRank = when {

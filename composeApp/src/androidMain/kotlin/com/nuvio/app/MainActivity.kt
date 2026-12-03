@@ -237,6 +237,7 @@ open class MainActivity : AppCompatActivity() {
         SeasonViewModeStorage.initialize(applicationContext)
         PosterCardStyleStorage.initialize(applicationContext)
         CardDepthStyleStorage.initialize(applicationContext)
+        com.nuvio.app.features.streams.ProviderHealthStorage.initialize(applicationContext)
         DebridSettingsStorage.initialize(applicationContext)
         TmdbSettingsStorage.initialize(applicationContext)
         MdbListSettingsStorage.initialize(applicationContext)
