@@ -423,10 +423,19 @@ object PlayerStreamsRepository {
                 isLoading = true,
             )
         } + pluginProviderGroups.map { it.toLoadingStreamGroup() } + offlineAnimeGroups).distinctBy { it.addonId }, installedAddonOrder)
-        val isInitiallyLoading = initialGroups.any { it.isLoading }
+        // Show what the streams screen already found for this episode right away (the panel used
+        // to sit on "Loading streams…" while every provider started again from zero); providers
+        // still refresh in the background and replace these as they finish.
+        val cachedById = cachedSessionStreams.orEmpty()
+            .filter { it.streams.isNotEmpty() }
+            .associateBy { it.addonId }
+        val prefilledGroups = initialGroups.map { group ->
+            cachedById[group.addonId]?.let { cached -> group.copy(streams = cached.streams) } ?: group
+        }
+        val isInitiallyLoading = prefilledGroups.any { it.isLoading }
         stateFlow.value = StreamsUiState(
-            groups = initialGroups,
-            activeAddonIds = initialGroups.map { it.addonId }.toSet(),
+            groups = prefilledGroups,
+            activeAddonIds = prefilledGroups.map { it.addonId }.toSet(),
             isAnyLoading = isInitiallyLoading,
         )
         log.d { "state $panelName request=$requestKey stage=initial ${stateFlow.value.streamDiagnostics()}" }

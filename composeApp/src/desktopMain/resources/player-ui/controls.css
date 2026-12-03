@@ -3913,6 +3913,8 @@ svg {
   .transport-controls svg,
   .header-button svg { filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .55)); }
   .seek-row .time-label { color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+  /* Netflix runs the timeline and buttons nearly edge to edge. */
+  .progress { left: 18px; right: 18px; }
 }
 @media (min-width: 761px) {
   .seek-row { gap: 20px; }
