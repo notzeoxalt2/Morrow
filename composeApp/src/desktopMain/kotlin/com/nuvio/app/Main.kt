@@ -319,10 +319,8 @@ private fun installCrashLog() {
             logFile.parentFile?.mkdirs()
             if (logFile.length() > 2_000_000L) logFile.delete()
             logFile.appendText(
-                "=== ${java.time.LocalDateTime.now()} thread=${thread.name} ===
-" +
-                    error.stackTraceToString() + "
-",
+                "=== ${java.time.LocalDateTime.now()} thread=${thread.name} ===\n" +
+                    error.stackTraceToString() + "\n",
             )
         }
         // The UI thread can't safely continue after an error; let the default handling run there.
