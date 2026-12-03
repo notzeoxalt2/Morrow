@@ -331,7 +331,7 @@ private val animeProviderRanking = listOf(
     "anikage", "justanime", "anv", "animex", "anidap", "yumezone", "zokoanime", "aniclover",
     "anizone", "hianime-site", "subdubanime", "animeparadise",
     // Next
-    "zanixcloud", "animegg", "meguanime", "nontongo",
+    "zanixcloud", "animegg", "meguanime", "nontongo", "cartoonsarea",
     "animesalt", "anistream", "kickassanime", "reanime", "recloud", "anipm", "anixohindi",
     "animedubhindi", "gokuhd", "piratexplay", "multimovies", "toonstream", "anigato",
     "animeheaven", "saltanime",
@@ -341,6 +341,8 @@ private val animeProviderRanking = listOf(
     // Other-language anime (French, Italian, Spanish, Russian, Arabic): only via "Load more".
     "animesama", "franime", "vostfree", "animesaturn", "animeunity", "animeav1", "latanime",
     "monoschinos", "tioanime", "anilibria", "anime4up",
+    "animevost", "animego", "animejoy", "jkanime", "kkphim",
+    "liangzi", "baofeng", "ikun", "modu", "maoyan", "zy360", "rycj", "jyzy", "yzzy", "lovedan",
 )
 
 private fun PluginScraper.rankId(): String = id.substringAfterLast(':').lowercase()
