@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -96,49 +97,47 @@ internal fun ParentalGuideOverlay(
 
     if (containerAlpha.value <= 0f) return
 
+    // Netflix style: a red bar, "RATED 18+" in bold, and the main reasons in lower case below.
+    val topSeverity = warnings.first().severity.lowercase()
+    val age = when {
+        "severe" in topSeverity -> "18+"
+        "moderate" in topSeverity -> "16+"
+        else -> "13+"
+    }
+    val reasons = warnings
+        .filter { it.severity.lowercase().let { s -> "severe" in s || "moderate" in s } }
+        .ifEmpty { warnings.take(1) }
+        .joinToString(", ") { it.label.lowercase() }
     Row(
         modifier = modifier
             .alpha(containerAlpha.value)
-            .padding(contentPadding),
+            .padding(contentPadding)
+            .height(androidx.compose.foundation.layout.IntrinsicSize.Min),
         verticalAlignment = Alignment.Top,
     ) {
         Box(
             modifier = Modifier
                 .width(3.dp)
-                .height((totalLineHeight * lineHeightFraction.value).dp)
-                .clip(RoundedCornerShape(1.dp))
-                .background(guideAccentBrush),
+                .fillMaxHeight(lineHeightFraction.value.coerceIn(0.01f, 1f))
+                .background(Color(0xFFE50914)),
         )
-
         Column(
-            modifier = Modifier.padding(start = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(ParentalGuideRowGap),
+            modifier = Modifier
+                .padding(start = 10.dp)
+                .alpha(itemAlphas.firstOrNull()?.value ?: 1f),
         ) {
-            warnings.forEachIndexed { index, warning ->
-                Row(
-                    modifier = Modifier
-                        .height(ParentalGuideRowHeight)
-                        .alpha(itemAlphas.getOrNull(index)?.value ?: 0f),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = warning.label,
-                        fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = " · ",
-                        fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.4f),
-                    )
-                    Text(
-                        text = warning.severity,
-                        fontSize = 11.sp,
-                        color = Color.White.copy(alpha = 0.5f),
-                    )
-                }
-            }
+            Text(
+                text = "RATED $age",
+                fontSize = 15.sp,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = reasons,
+                fontSize = 13.sp,
+                color = Color.White,
+                fontWeight = FontWeight.Normal,
+            )
         }
     }
 }
