@@ -1175,8 +1175,20 @@ private fun LibmpvPlayerSurface(
                         }
                     }
                     MPV.mpvEvent.MPV_EVENT_END_FILE -> {
+                        // Read the node now: it belongs to this callback.
+                        val endJson = runCatching { data.toJson() }.getOrDefault("")
+                        val failed = endJson.contains("\"reason\":\"error\"")
+                        val fileError = Regex("\"file_error\":\"([^\"]*)\"").find(endJson)?.groupValues?.get(1)
                         coroutineScope.launch(Dispatchers.Main.immediate) {
                             val snapshot = view.snapshot()
+                            if (failed) {
+                                // mpv was the last fallback: without this the screen sat on
+                                // "Buffering…" forever (e.g. an expired link).
+                                latestOnError.value(
+                                    fileError?.takeIf { it.isNotBlank() }?.let { "Unable to play this stream ($it)" }
+                                        ?: getString(Res.string.player_unable_to_play_stream),
+                                )
+                            }
                             Log.w(
                                 PLAYER_DIAGNOSTIC_TAG,
                                 "mpv_event=END_FILE attempt=${playbackDiagnostics.attempt} " +
