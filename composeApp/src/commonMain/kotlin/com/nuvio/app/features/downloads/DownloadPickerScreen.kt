@@ -209,7 +209,11 @@ fun DownloadPickerScreen(
         }
     }
 
-    val enqueue: (StreamItem) -> Unit = { stream ->
+    val enqueue: (StreamItem) -> Unit = enqueue@{ stream ->
+        // One tap, one download: a second tap on a queued (or still resolving) row does nothing.
+        val key = stream.playableDirectUrl ?: stream.streamLabel
+        if (key in queued) return@enqueue
+        queued.add(key)
         scope.launch {
             val target = if (DirectDebridPlaybackResolver.shouldResolveToPlayableStream(stream)) {
                 when (val resolved = DirectDebridPlaybackResolver.resolveToPlayableStream(
@@ -243,7 +247,8 @@ fun DownloadPickerScreen(
                     stream = target,
                 )
                 NuvioToastController.show(result.toastMessage())
-                (stream.playableDirectUrl ?: stream.streamLabel).let { if (it !in queued) queued.add(it) }
+            } else {
+                queued.remove(key)
             }
         }
     }
