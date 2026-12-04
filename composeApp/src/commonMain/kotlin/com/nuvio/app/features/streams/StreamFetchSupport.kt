@@ -381,10 +381,33 @@ private fun PluginScraper.streamLookupBasePriority(key: String, animeTitle: Bool
 internal fun List<String>?.isAnimationGenre(): Boolean =
     orEmpty().any { it.contains("animation", ignoreCase = true) }
 
-/** Cartoons (Animation that isn't anime): cartoon-tagged providers move to the front, order kept. */
+/** Sites that are mostly cartoons. They ship as anime providers (and aren't tagged), so without
+ * this they ran in the anime section's second batch and only showed up on a second try. */
+private val dedicatedCartoonProviderIds = setOf("toonstream", "cartoonsarea", "toonhub", "toonworld")
+
+internal fun PluginScraper.isDedicatedCartoonProvider(): Boolean = rankId() in dedicatedCartoonProviderIds
+
+/** Cartoon sites only declare "anime", so a western cartoon (Ben 10, Oggy...) never ran them. They
+ * look titles up by TMDB id like any movie/TV provider, so add them for Animation titles. */
+internal fun List<PluginScraper>.withCartoonSites(isCartoon: Boolean): List<PluginScraper> {
+    if (!isCartoon) return this
+    val have = mapTo(HashSet()) { it.id }
+    val sites = com.nuvio.app.features.plugins.PluginRepository.getEnabledScrapersForType("anime")
+        .filter { it.isDedicatedCartoonProvider() && it.id !in have }
+    return this + sites
+}
+
+private fun PluginScraper.isCartoonTagged(): Boolean =
+    tags.any { it.equals("cartoon", true) || it.equals("cartoons", true) }
+
+/** Cartoons (Animation that isn't anime): cartoon sites first, then cartoon-tagged providers, order kept. */
 internal fun List<PluginProviderGroup>.cartoonProvidersFirst(isCartoon: Boolean): List<PluginProviderGroup> =
-    if (!isCartoon) this else sortedByDescending { group ->
-        group.scrapers.any { scraper -> scraper.tags.any { it.equals("cartoon", true) || it.equals("cartoons", true) } }
+    if (!isCartoon) this else sortedBy { group ->
+        when {
+            group.scrapers.any { it.isDedicatedCartoonProvider() } -> 0
+            group.scrapers.any { it.isCartoonTagged() } -> 1
+            else -> 2
+        }
     }
 
 internal fun List<PluginProviderGroup>.prioritizeStreamLookups(animeFirst: Boolean = false): List<PluginProviderGroup> {
@@ -764,7 +787,7 @@ internal fun PluginScraper.sourceCategories(): Set<String> {
     if (providerId in saltIdentities || providerName in saltIdentities) return setOf("anime")
     return sourceCategories(supportedTypes) +
         (if (isAnimeProvider()) setOf("anime") else emptySet()) +
-        (if (tags.any { it.equals("cartoon", true) || it.equals("cartoons", true) }) setOf("cartoons") else emptySet())
+        (if (isCartoonTagged() || isDedicatedCartoonProvider()) setOf("cartoons") else emptySet())
 }
 
 internal fun AddonStreamGroup.matchesSourceCategory(category: String): Boolean =

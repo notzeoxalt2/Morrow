@@ -10,7 +10,12 @@ import java.util.concurrent.Executors
 // Default pool used by metadata, catalog work and the rest of the app.
 internal val pluginDispatcher: CoroutineDispatcher =
     Executors.newFixedThreadPool(MAX_CONCURRENT_PLUGIN_STREAM_LOOKUPS.coerceAtLeast(24)) { runnable ->
-        Thread(runnable, "morrow-plugin-worker").apply { isDaemon = true }
+        Thread(runnable, "morrow-plugin-worker").apply {
+            isDaemon = true
+            // Below the UI thread: dozens of providers starting right after launch used to make
+            // scrolling and animations stutter for the first seconds. Idle CPU still goes to them.
+            priority = Thread.NORM_PRIORITY - 1
+        }
     }.asCoroutineDispatcher()
 
 internal fun QuickJs.configurePluginRuntime() = Unit

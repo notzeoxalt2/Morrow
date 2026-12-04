@@ -32,7 +32,7 @@ class PluginProviderGroupsTest {
         }.toPluginProviderGroups(repositories = emptyList(), groupByRepository = false)
 
         assertEquals(
-            listOf("4khdhub", "moviebox", "desiflix", "dramachi", "other"),
+            listOf("4khdhub", "desiflix", "dramachi", "other", "moviebox"),
             groups.prioritizeStreamLookups().map { it.scrapers.single().id },
         )
     }
@@ -48,7 +48,7 @@ class PluginProviderGroupsTest {
         ).single()
 
         assertEquals(
-            listOf("4khdhub", "moviebox", "desiflix", "dramachi", "other"),
+            listOf("4khdhub", "desiflix", "dramachi", "other", "moviebox"),
             listOf(group).prioritizeStreamLookups().single().scrapers.map { it.id },
         )
     }

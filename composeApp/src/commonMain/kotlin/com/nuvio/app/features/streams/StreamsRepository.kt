@@ -381,7 +381,9 @@ object StreamsRepository {
         val effectiveType = if (isAnime) "anime" else type
         val pluginScrapers = if (AppFeaturePolicy.pluginsEnabled) {
             if (isAnime) PluginRepository.getEnabledScrapersForAnime(isAnimeSeries)
-            else PluginRepository.getEnabledScrapersForType(effectiveType)
+            else PluginRepository.getEnabledScrapersForType(effectiveType).withCartoonSites(
+                isCartoon = meta?.genres.isAnimationGenre(),
+            )
         } else {
             emptyList()
         }
@@ -397,8 +399,12 @@ object StreamsRepository {
         // starved the slower half (they came back empty). The title's own section starts at once;
         // for movies the anime section follows a few seconds later, for anime the movie section
         // waits until it's opened.
+        val isCartoonTitle = !isAnime && meta?.genres.isAnimationGenre()
         val providerSectionById = pluginProviderGroups.associate { group ->
-            group.addonId to if (group.scrapers.any { it.isAnimeProvider() }) "anime" else "movies"
+            // Cartoon sites ship as anime providers; for a cartoon they belong in the first batch,
+            // not the anime section that starts later.
+            val cartoonForCartoon = isCartoonTitle && group.scrapers.any { it.isDedicatedCartoonProvider() }
+            group.addonId to if (!cartoonForCartoon && group.scrapers.any { it.isAnimeProvider() }) "anime" else "movies"
         }
         sectionOrder = pluginProviderGroups
             .groupBy { providerSectionById.getValue(it.addonId) }
@@ -954,7 +960,7 @@ object StreamsRepository {
                                     providerKey = scraper.id.substringAfterLast(':').lowercase(),
                                     titleKey = "$videoId:${season ?: 0}:${episode ?: 0}",
                                     found = completion.streams.isNotEmpty(),
-                                    failed = completion.streams.isEmpty() && err != null,
+                                    error = err,
                                 )
                             }
                         }

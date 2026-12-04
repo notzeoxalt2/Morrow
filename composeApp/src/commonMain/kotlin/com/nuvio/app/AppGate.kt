@@ -105,6 +105,9 @@ internal suspend fun warmProfileBoundRepositories() {
                 kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
                     kotlinx.coroutines.delay(800)
                     runCatching { com.nuvio.app.features.plugins.PluginRepository.initialize() }
+                    // Let home finish its first load and animations before providers start
+                    // working (they made the first seconds after launch stutter).
+                    kotlinx.coroutines.delay(2_500)
                     // Fresh start: look up streams for what the viewer will most likely play next
                     // (the top Continue Watching item), so tapping it shows streams at once.
                     runCatching { com.nuvio.app.features.streams.EpisodeStreamPrefetcher.warmContinueWatching() }

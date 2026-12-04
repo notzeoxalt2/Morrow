@@ -3769,7 +3769,27 @@ svg {
   .action[data-command="resize"] { display: none; }
 }
 
-.player.pip-mode .transport-controls { display: none; }
+/* PiP / small window: keep play, ±10 and volume on the left and the title above the bar;
+   only the ±10 buttons give way when the window gets really narrow. */
+.player.pip-mode .transport-controls { display: flex; gap: 2px; flex: 0 0 auto; }
+.player.pip-mode .transport-controls .action,
+.player.pip-mode .transport-controls .volume-button { width: 40px; min-width: 40px; height: 40px; padding: 8px; }
+.player.pip-mode .transport-controls svg { width: 24px; height: 24px; }
+.player.pip-mode .action-row { flex-wrap: nowrap; justify-content: space-between; }
+.player.pip-mode .action-pill { margin-left: auto; flex: 0 1 auto; min-width: 0; }
+.player.pip-mode .progress > .metadata {
+  display: flex !important; position: static; width: auto; max-width: 100%; transform: none;
+  opacity: 1; margin: 0 0 6px; gap: 8px; align-items: baseline; justify-content: flex-start;
+}
+.player.pip-mode .progress > .metadata .title {
+  font-size: 14px; font-weight: 700; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.player.pip-mode .progress > .metadata .episode-metadata { display: none; }
+@media (max-width: 380px) {
+  .player.pip-mode .transport-controls [data-command="seekBack"],
+  .player.pip-mode .transport-controls [data-command="seekForward"] { display: none; }
+}
+@media (max-height: 220px) { .player.pip-mode .progress > .metadata { display: none !important; } }
 .action[data-command="audio"] { display: none !important; }
 .combined-tracks-modal { justify-content: flex-end; background: rgba(0, 0, 0, .25); padding: 32px 40px 110px; }
 .combined-tracks-modal .track-panel { width: min(640px, calc(100vw - 80px)) !important; max-height: calc(100vh - 150px); overflow: auto; border-radius: 4px; background: #181818; padding: 24px; }

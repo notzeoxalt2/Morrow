@@ -496,6 +496,7 @@ object EpisodeStreamPrefetcher {
             val effectiveType = if (isAnime) "anime" else type
             val pluginScrapers = if (isAnime) PluginRepository.getEnabledScrapersForAnime(isAnimeSeries)
             else PluginRepository.getEnabledScrapersForType(effectiveType)
+                .withCartoonSites(isCartoon = meta?.genres.isAnimationGenre())
             val animeProviderAniListId = if (
                 isAnime && existingAnimeProviderId?.startsWith("anilist:", ignoreCase = true) != true &&
                 pluginScrapers.any { it.isAnimeProvider() }
