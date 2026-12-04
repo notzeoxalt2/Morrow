@@ -227,13 +227,8 @@ internal object SeekAheadCache {
             ) {
                 log.i { "Seek cache: tail lookup at ${start}/${total} not downloaded yet; answering 416" }
                 out.write(
-                    ("HTTP/1.1 416 Range Not Satisfiable
-Content-Range: bytes */$total
-" +
-                        "Content-Length: 0
-Connection: close
-
-").toByteArray(StandardCharsets.UTF_8),
+                    ("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$total\r\n" +
+                        "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.UTF_8),
                 )
                 out.flush()
                 return true
