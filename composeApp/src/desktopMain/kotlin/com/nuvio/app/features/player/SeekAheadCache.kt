@@ -226,11 +226,11 @@ internal object SeekAheadCache {
             // Matroska players read tags/chapters/index from the END of the file while opening.
             // Without range support that part arrives only after the whole download (hours for a
             // 20 GB file), so the player sat on "Buffering…". Answer those tail lookups at once
-            // with a normal 206 header and no body: the demuxer sees a short read, skips the
-            // element and starts playing. (A 416 made ffmpeg's http layer think the size was 0.)
+            // with a 206 of zero bytes: the demuxer finds no element there and starts playing.
+            // (A 416 made ffmpeg's http layer think the size was 0.)
             val tailProbe = parsed != null && !e.finished && total - start <= TAIL_PROBE_BYTES &&
                 start > e.downloaded + TAIL_PROBE_BYTES && isMatroska(e)
-            if (tailProbe) log.i { "Seek cache: tail lookup at ${start}/${total} not downloaded yet; answering empty" }
+            if (tailProbe) log.i { "Seek cache: tail lookup at ${start}/${total} not downloaded yet; answering zeros" }
             val end = parsed?.second ?: (total - 1)
             val length = if (total == 0L) 0L else end - start + 1
             val sb = StringBuilder()
@@ -245,7 +245,20 @@ internal object SeekAheadCache {
             out.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
             out.flush()
             headersSent = true
-            if (isHead || length <= 0 || tailProbe) return true
+            if (isHead || length <= 0) return true
+            if (tailProbe) {
+                // Zero bytes parse as "no element here" at once; an empty body made ffmpeg
+                // reconnect three times (1+3+7 s) before giving up.
+                val zeros = ByteArray(SERVE_BUFFER)
+                var left = length
+                while (left > 0) {
+                    val n = minOf(left, zeros.size.toLong()).toInt()
+                    out.write(zeros, 0, n)
+                    left -= n
+                }
+                out.flush()
+                return true
+            }
             streamFromFile(e, out, start, end)
             return true
         } catch (t: Throwable) {
