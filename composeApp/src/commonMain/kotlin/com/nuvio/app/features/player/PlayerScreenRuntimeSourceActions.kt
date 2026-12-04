@@ -548,8 +548,29 @@ internal fun PlayerScreenRuntime.seekOrSwitchForSeek(targetMs: Long, force: Bool
     val farJump = kotlin.math.abs(targetMs - current) > 30_000L
     if (!force && !(farJump && isKnownUnseekableUrl(activeSourceUrl))) return false
     val activeUrl = activeSourceUrl
-    val candidates = (sourceStreamsState.groups.flatMap { it.streams } +
-        com.nuvio.app.features.streams.StreamsRepository.uiState.value.groups.flatMap { it.streams })
+    val allStreams = sourceStreamsState.groups.flatMap { it.streams } +
+        com.nuvio.app.features.streams.StreamsRepository.uiState.value.groups.flatMap { it.streams }
+    // The provider gave this very file on a host that can seek (4KHDHub's Worker copy of a 10Gbps
+    // link): stay on the same file and provider, just move to that copy at the target position.
+    val sameFileCopy = activeUrl?.let { active ->
+        allStreams.firstOrNull { stream ->
+            val url = stream.playableDirectUrl
+            url != null && (url == active || active.contains(url)) && stream.behaviorHints.morrowSeekUrl != null
+        }
+    }
+    if (sameFileCopy != null) {
+        val seekUrl = sameFileCopy.behaviorHints.morrowSeekUrl!!
+        switchToSource(
+            sameFileCopy.copy(
+                url = seekUrl,
+                behaviorHints = sameFileCopy.behaviorHints.copy(seekable = null, morrowSeekUrl = null),
+            ),
+        )
+        activeInitialPositionMs = targetMs.coerceAtLeast(0L)
+        activeInitialProgressFraction = null
+        return true
+    }
+    val candidates = allStreams
         .asSequence()
         .filter { it.playableDirectUrl != null && !it.isKnownUnseekable() }
         .filter { stream ->

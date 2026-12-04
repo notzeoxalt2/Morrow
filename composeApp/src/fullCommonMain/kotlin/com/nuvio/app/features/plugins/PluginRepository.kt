@@ -481,6 +481,7 @@ actual object PluginRepository {
         animeEpisodeMalId: Int?,
         animeEntryEpisodeNumber: Int?,
         animeTitleAliases: List<String>,
+        knownMediaLookupId: String?,
     ): Result<List<PluginRuntimeResult>> = executeScraperInternal(
         scraper = scraper,
         tmdbId = tmdbId,
@@ -494,6 +495,7 @@ actual object PluginRepository {
         animeEpisodeMalId = animeEpisodeMalId,
         animeEntryEpisodeNumber = animeEntryEpisodeNumber,
         animeTitleAliases = animeTitleAliases,
+        knownMediaLookupId = knownMediaLookupId,
         respectSearchPause = true,
     )
 
@@ -510,6 +512,7 @@ actual object PluginRepository {
         animeEpisodeMalId: Int? = null,
         animeEntryEpisodeNumber: Int? = null,
         animeTitleAliases: List<String> = emptyList(),
+        knownMediaLookupId: String? = null,
         respectSearchPause: Boolean,
     ): Result<List<PluginRuntimeResult>> {
         val effectiveMediaType = if (mediaType.equals("anime", ignoreCase = true)) {
@@ -561,6 +564,7 @@ actual object PluginRepository {
         val resolvedTmdbId = resolvePluginTmdbId(
             tmdbId = tmdbId,
             mediaType = effectiveMediaType,
+            knownMediaLookupId = knownMediaLookupId,
         )
 
         return runCatching {
@@ -580,14 +584,20 @@ actual object PluginRepository {
     private suspend fun resolvePluginTmdbId(
         tmdbId: String,
         mediaType: String,
+        knownMediaLookupId: String? = null,
     ): String {
         val trimmed = tmdbId.trim()
         if (trimmed.isBlank()) return tmdbId
 
+        // Anime providers are called with an AniList id that is mapped to TMDB online (AniZip).
+        // When that mapping was slow or failed, providers that need a TMDB id got "anilist:..."
+        // and answered nothing until a later refresh. The title's own TMDB/IMDb id covers that.
         val resolved = TmdbService.ensureTmdbId(
             videoId = trimmed,
             mediaType = mediaType,
-        ) ?: trimmed
+        ) ?: knownMediaLookupId?.trim()?.takeIf { it.isNotBlank() && !it.equals(trimmed, ignoreCase = true) }
+            ?.let { TmdbService.ensureTmdbId(videoId = it, mediaType = mediaType) }
+        ?: trimmed
         if (resolved != trimmed) {
             log.d { "Resolved plugin tmdbId '$trimmed' ($mediaType) -> '$resolved'" }
         }

@@ -49,5 +49,7 @@ expect object PluginRepository {
         animeEpisodeMalId: Int? = null,
         animeEntryEpisodeNumber: Int? = null,
         animeTitleAliases: List<String> = emptyList(),
+        /** The title's own TMDB/IMDb id, used when an anime id can't be mapped to TMDB in time. */
+        knownMediaLookupId: String? = null,
     ): Result<List<PluginRuntimeResult>>
 }

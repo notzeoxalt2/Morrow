@@ -202,6 +202,8 @@ data class StreamBehaviorHints(
     val seekable: Boolean? = null,
     val morrowSlow: Boolean? = null,
     val morrowSpeedMBps: Double? = null,
+    /** Same file on a host that supports byte ranges; the player moves there to seek. */
+    val morrowSeekUrl: String? = null,
 )
 
 data class StreamProxyHeaders(

@@ -199,7 +199,7 @@ object StreamAutoPlaySelector {
             val phone = !com.nuvio.app.isTv && !com.nuvio.app.isDesktop
             ready.sortedWith(
                 compareBy<StreamItem>(
-                    { if (it.isKnownUnseekable()) 1 else 0 },
+                    { if (it.isKnownUnseekable() && it.behaviorHints.morrowSeekUrl == null) 1 else 0 },
                     { if (phone && streamQualityRank(it) > 1080) 1 else 0 },
                 ),
             )
@@ -269,14 +269,18 @@ private val noRangeHosts = listOf(
     "video-downloads.googleusercontent.com", "busycdn.instadl.rest", "warmsquare.top",
 )
 
+private val hlsPlaylist = Regex("\\.m3u8(?:[?#&]|$|%3F|%26)", RegexOption.IGNORE_CASE)
+
 internal fun StreamItem.isKnownUnseekable(): Boolean =
     behaviorHints.seekable == false ||
-        playableDirectUrl?.let { url -> noRangeHosts.any { url.contains(it, ignoreCase = true) } } == true ||
+        isKnownUnseekableUrl(playableDirectUrl) ||
         noSeekLabel.containsMatchIn(listOfNotNull(name, title, description).joinToString(" "))
 
 /** True when [url] (or a proxy URL wrapping it) is on a host known to ignore byte ranges. */
 internal fun isKnownUnseekableUrl(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
+    // HLS playlists seek by segment, whatever the host does with byte ranges.
+    if (hlsPlaylist.containsMatchIn(url)) return false
     // Host names survive URL-encoding (only dots/letters), so this also matches proxy-wrapped URLs.
     return noRangeHosts.any { url.contains(it, ignoreCase = true) }
 }

@@ -286,7 +286,7 @@ private suspend fun Call.awaitRawHttpResponse(maxResponseBodyBytes: Int): RawHtt
             }
             override fun onResponse(call: Call, response: Response) {
                 val result = runCatching { response.use {
-                    val payload = readResponseBodyLimited(response.body, maxResponseBodyBytes)
+                    val payload = readResponseBodyLimited(response.body, rawBodyByteCap(response.header("Content-Type"), maxResponseBodyBytes))
                     RawHttpResponse(
                         status = response.code, statusText = response.message,
                         url = response.request.url.toString(),

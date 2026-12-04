@@ -700,6 +700,7 @@ object PlayerStreamsRepository {
                                                 animeMalId = meta?.malId.takeIf { isAnime },
                                                 animeEpisodeMalId = episodeAnimeMalId,
                                                 animeEntryEpisodeNumber = providerAnimeEntry?.episode,
+                                                knownMediaLookupId = fallbackMediaLookupId.takeIf { isAnime },
                                             ).map { results ->
                                                 filterPluginEpisodeResults(
                                                     results = results,

@@ -331,7 +331,7 @@ private suspend fun Call.awaitRawHttpResponse(maxResponseBodyBytes: Int): RawHtt
                     RawHttpResponse(
                         status = response.code, statusText = response.message,
                         url = response.request.url.toString(),
-                        body = readResponseBodyLimited(response.body, maxResponseBodyBytes),
+                        body = readResponseBodyLimited(response.body, rawBodyByteCap(response.header("Content-Type"), maxResponseBodyBytes)),
                         headers = response.headers.toMultimap().mapValues { (_, values) -> values.joinToString(",") }
                             .mapKeys { (name, _) -> name.lowercase() },
                     )

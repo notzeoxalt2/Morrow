@@ -383,6 +383,8 @@ data class PluginRuntimeResult(
     /** Provider measured the link as slow, and its speed in MB/s when known. */
     val morrowSlow: Boolean? = null,
     val morrowSpeedMBps: Double? = null,
+    /** The same file on a host that can seek, for links that can't (Google 10Gbps). */
+    val morrowSeekUrl: String? = null,
 )
 
 @Serializable

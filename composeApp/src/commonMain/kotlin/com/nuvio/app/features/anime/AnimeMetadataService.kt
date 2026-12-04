@@ -415,6 +415,7 @@ object AnimeMetadataService {
     private val searchCache = mutableMapOf<String, List<AniListMediaItem>>()
     private val idCache = mutableMapOf<Int, AniListMediaItem>()
     private val aniZipCache = mutableMapOf<Int, AniZipResponse>()
+    private val aniZipGates = mutableMapOf<Int, Mutex>()
     private val episodeClassificationCache = AnimeEpisodeClassificationCache()
     private val cacheMutex = Mutex()
 
@@ -576,7 +577,15 @@ object AnimeMetadataService {
     suspend fun getAniZipMappings(anilistId: Int): AniZipResponse? {
         if (anilistId <= 0) return null
         cacheMutex.withLock { aniZipCache[anilistId] }?.let { return it }
+        // Every anime provider asks for the same mapping at once when a title opens. One request
+        // at a time per id: the rest wait for it and read the cache instead of racing 12 copies
+        // of the same call (which crowded the connection and timed some of them out).
+        val gate = cacheMutex.withLock { aniZipGates.getOrPut(anilistId) { Mutex() } }
+        return gate.withLock { fetchAniZipMappings(anilistId) }
+    }
 
+    private suspend fun fetchAniZipMappings(anilistId: Int): AniZipResponse? {
+        cacheMutex.withLock { aniZipCache[anilistId] }?.let { return it }
         return try {
             val url = "$ANIZIP_URL?anilist_id=$anilistId"
             val text = withTimeoutOrNull(5000L) {

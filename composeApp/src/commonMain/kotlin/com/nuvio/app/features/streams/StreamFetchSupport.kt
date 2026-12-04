@@ -330,16 +330,19 @@ private val movieProvidersLast = setOf(
 )
 
 private val animeProviderRanking = listOf(
-    // First batch: the 6 best Hindi-dub providers, then the 6 best others (Hindi shows on top).
-    "animesalt", "animedubhindi", "gokuhd", "piratexplay", "multimovies", "anixohindi",
-    "anikage", "justanime", "anv", "animex", "anidap", "yumezone",
-    // Next
-    "zokoanime", "aniclover", "anizone", "hianime-site", "subdubanime", "animeparadise",
-    "toonstream", "saltanime", "zanixcloud", "animegg", "meguanime", "nontongo", "cartoonsarea",
-    "anistream", "kickassanime", "reanime", "recloud", "anipm", "anigato", "animeheaven",
+    // Each batch of 12 is 8 Hindi providers + 4 others, so Hindi dubs fill the list first and keep
+    // coming with every "Load more". Hindi order = most Hindi episodes found (Naruto, JJK, Demon Slayer).
+    // Batch 1
+    "animesalt", "animedekho", "subdubanime", "animedubhindi", "multimovies", "toonstream", "justanime", "animevilla",
+    "anikage", "anv", "animex", "anidap",
+    // Batch 2
+    "anixohindi", "piratexplay", "yumezone", "saltanime", "ag48anime", "gokuhd", "rareanimes", "reanime",
+    "zokoanime", "hianime-site", "animeparadise", "kickassanime",
+    // Batch 3 (manifest says Hindi, none found in the test)
+    "aniclover", "anizone", "animeheaven",
+    "zanixcloud", "animegg", "meguanime", "nontongo", "cartoonsarea", "anistream", "recloud", "anipm", "anigato",
     // Last
-    "animedekho", "ag48anime", "animeworld", "123animehub", "anihosts", "fanime", "rareanimes",
-    "animevilla", "shonen",
+    "animeworld", "123animehub", "anihosts", "fanime", "shonen",
     // Other-language anime (French, Italian, Spanish, Russian, Arabic): only via "Load more".
     "animesama", "franime", "vostfree", "animesaturn", "animeunity", "animeav1", "latanime",
     "monoschinos", "tioanime", "anilibria", "anime4up",
@@ -551,7 +554,7 @@ internal fun PluginRuntimeResult.toStreamItem(
         addonLogo = scraper.logo?.takeIf { it.isNotBlank() } ?: providerLogoUrl(scraper.name),
         streamType = normalizeStreamType(type),
         behaviorHints = if (requestHeaders.isEmpty()) {
-            StreamBehaviorHints(morrowCheck = morrowCheck, seekable = seekable, morrowSlow = morrowSlow, morrowSpeedMBps = morrowSpeedMBps)
+            StreamBehaviorHints(morrowCheck = morrowCheck, seekable = seekable, morrowSlow = morrowSlow, morrowSpeedMBps = morrowSpeedMBps, morrowSeekUrl = morrowSeekUrl)
         } else {
             StreamBehaviorHints(
                 notWebReady = true,
@@ -560,6 +563,7 @@ internal fun PluginRuntimeResult.toStreamItem(
                 seekable = seekable,
                 morrowSlow = morrowSlow,
                 morrowSpeedMBps = morrowSpeedMBps,
+                morrowSeekUrl = morrowSeekUrl,
             )
         },
         externalSubtitles = subtitles?.map {

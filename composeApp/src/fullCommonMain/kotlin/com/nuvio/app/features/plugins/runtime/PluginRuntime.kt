@@ -359,6 +359,8 @@ internal object PluginRuntime {
                     ?.contentOrNull?.toBooleanStrictOrNull(),
                 morrowSpeedMBps = ((item["behaviorHints"] as? JsonObject)?.get("morrowSpeedMBps") as? JsonPrimitive)
                     ?.contentOrNull?.toDoubleOrNull(),
+                morrowSeekUrl = (item["behaviorHints"] as? JsonObject)?.stringOrNull("morrowSeekUrl")
+                    ?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) },
             )
         }
         if (results.isEmpty() && invalidStreamCount > 0) {

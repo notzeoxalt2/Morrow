@@ -57,6 +57,7 @@ actual object PluginRepository {
         animeEpisodeMalId: Int?,
         animeEntryEpisodeNumber: Int?,
         animeTitleAliases: List<String>,
+        knownMediaLookupId: String?,
     ): Result<List<PluginRuntimeResult>> =
         Result.failure(UnsupportedOperationException(getString(Res.string.plugins_error_unavailable_build)))
 }

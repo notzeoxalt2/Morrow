@@ -157,7 +157,8 @@ internal enum class StreamHealth { NEUTRAL, GOOD, ISSUES, BAD }
 internal fun streamHealth(stream: StreamItem, status: SourceReadiness): StreamHealth = when {
     status == SourceReadiness.FAILED -> StreamHealth.BAD
     (stream.behaviorHints.morrowSpeedMBps ?: Double.MAX_VALUE) < 0.2 -> StreamHealth.BAD
-    stream.isKnownUnseekable() -> StreamHealth.ISSUES
+    // Can't skip at all: red, so it reads as a last resort next to links that seek.
+    stream.isKnownUnseekable() && stream.behaviorHints.morrowSeekUrl == null -> StreamHealth.BAD
     stream.behaviorHints.morrowSlow == true ||
         (stream.behaviorHints.morrowSpeedMBps ?: Double.MAX_VALUE) < 0.5 -> StreamHealth.ISSUES
     status == SourceReadiness.VERIFIED -> StreamHealth.GOOD
@@ -175,11 +176,12 @@ internal fun StreamHealth.tint(): Color? = when (this) {
 @Composable
 internal fun SourceReadinessBadge(stream: StreamItem, status: SourceReadiness = rememberSourceReadiness(stream)) {
     // These hosts ignore byte ranges: the link plays from the start; far jumps switch to another copy.
-    val noSeek = if (stream.isKnownUnseekable()) " · No seek" else ""
-    Text(status.label + noSeek, fontSize = 11.sp, color = when (status) {
-        SourceReadiness.VERIFIED -> Color(0xFF46D369)
-        SourceReadiness.REACHABLE -> Color(0xFF83D9A3)
-        SourceReadiness.FAILED -> Color(0xFFFFA6A6)
+    val noSeek = if (stream.isKnownUnseekable() && stream.behaviorHints.morrowSeekUrl == null) " · No seek" else ""
+    Text(status.label + noSeek, fontSize = 11.sp, color = when {
+        noSeek.isNotEmpty() -> Color(0xFFFF6B6B)
+        status == SourceReadiness.VERIFIED -> Color(0xFF46D369)
+        status == SourceReadiness.REACHABLE -> Color(0xFF83D9A3)
+        status == SourceReadiness.FAILED -> Color(0xFFFFA6A6)
         else -> Color(0xFFA8A8A8)
     })
 }

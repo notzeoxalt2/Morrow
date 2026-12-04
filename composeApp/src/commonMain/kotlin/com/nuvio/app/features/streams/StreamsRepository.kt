@@ -891,6 +891,7 @@ object StreamsRepository {
                                                     aliases = meta?.animeTitleAliases.orEmpty(),
                                                     fallbackTitle = title,
                                                 ) else emptyList(),
+                                                knownMediaLookupId = fallbackMediaLookupId.takeIf { isAnime },
                                             ).map { results ->
                                                 filterPluginEpisodeResults(
                                                     results = results,

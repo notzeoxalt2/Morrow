@@ -611,6 +611,7 @@ object EpisodeStreamPrefetcher {
                                                         aliases = meta?.animeTitleAliases.orEmpty(),
                                                         fallbackTitle = fallbackTitle,
                                                     ) else emptyList(),
+                                                    knownMediaLookupId = fallbackMediaLookupId.takeIf { isAnime },
                                                 ).map { results ->
                                                     filterPluginEpisodeResults(
                                                         results = results,
