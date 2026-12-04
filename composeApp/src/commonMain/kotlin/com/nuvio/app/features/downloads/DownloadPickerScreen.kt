@@ -72,22 +72,25 @@ internal data class DownloadOption(
     val sizeBytes: Long?,
 )
 
-private val SIZE_REGEX = Regex("""(?i)(\d+(?:[.,]\d+)?)\s*(TB|TiB|GB|GiB|MB|MiB|KB|KiB)\b""")
+// "(?!\s*/\s*s)": "0.18 MB/s" is a speed, not a file size.
+private val SIZE_REGEX = Regex("""(?i)(\d+(?:[.,]\d+)?)\s*(TB|TiB|GB|GiB|MB|MiB|KB|KiB)\b(?!\s*/\s*s)""")
+private const val MIN_FILE_BYTES = 20L * 1024 * 1024
 private val QUALITY_REGEX = Regex("""(?i)\b(4320|2160|1440|1080|720|576|540|480|360|240)p\b""")
 private val VIDEO_FILE_REGEX = Regex("""(?i)\.(mkv|mp4|m4v|avi|webm|mov)(?:[?#]|$)""")
 private val NOT_A_FILE_TYPES = setOf("hls", "m3u8", "dash", "mpd", "external", "youtube", "torrent", "magnet")
 
-internal fun parseSizeBytes(text: String): Long? {
-    val m = SIZE_REGEX.find(text) ?: return null
-    val value = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
-    val unit = when (m.groupValues[2].uppercase()) {
-        "TB", "TIB" -> 1024.0 * 1024 * 1024 * 1024
-        "GB", "GIB" -> 1024.0 * 1024 * 1024
-        "MB", "MIB" -> 1024.0 * 1024
-        else -> 1024.0
+internal fun parseSizeBytes(text: String): Long? =
+    // First plausible file size: anything under 20 MB (subtitle sizes, bitrates) is skipped.
+    SIZE_REGEX.findAll(text).firstNotNullOfOrNull { m ->
+        val value = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return@firstNotNullOfOrNull null
+        val unit = when (m.groupValues[2].uppercase()) {
+            "TB", "TIB" -> 1024.0 * 1024 * 1024 * 1024
+            "GB", "GIB" -> 1024.0 * 1024 * 1024
+            "MB", "MIB" -> 1024.0 * 1024
+            else -> 1024.0
+        }
+        (value * unit).toLong().takeIf { it >= MIN_FILE_BYTES }
     }
-    return (value * unit).toLong().takeIf { it > 0 }
-}
 
 internal fun parseQualityP(text: String): Int? {
     QUALITY_REGEX.find(text)?.let { return it.groupValues[1].toInt() }
