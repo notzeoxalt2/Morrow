@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
 internal const val DefaultPosterCardWidthDp = 126
 internal const val DefaultPosterCardHeightDp = 189
 internal const val DefaultPosterCardCornerRadiusDp = 12
-internal const val DefaultHoverPreviewOpenDelayMillis = 3_000
+internal const val DefaultHoverPreviewOpenDelayMillis = 750
 internal const val MinHoverPreviewOpenDelayMillis = 250
 internal const val MaxHoverPreviewOpenDelayMillis = 5_000
 internal const val HoverPreviewOpenDelayStepMillis = 250
@@ -33,6 +33,7 @@ private data class StoredPosterCardStylePreferences(
     val hoverPreviewTrailerEnabled: Boolean = false,
     val hoverPreviewTrailerSoundEnabled: Boolean = false,
     val hoverPreviewTrailerStartSeconds: Int = DefaultHoverPreviewTrailerStartSeconds,
+    val hoverDelayMigrated: Boolean = false,
 )
 
 data class PosterCardStyleUiState(
@@ -184,7 +185,9 @@ object PosterCardStyleRepository {
                 hideLabelsEnabled = stored.hideLabelsEnabled,
                 hoverPreviewEnabled = stored.hoverPreviewEnabled,
                 hoverPreviewOpenDelayMillis = normalizeHoverPreviewOpenDelayMillis(
-                    stored.hoverPreviewOpenDelayMillis,
+                    // Old builds' defaults (0.5 s, 2 s, 3 s) move to the quicker Netflix-like default.
+                    stored.hoverPreviewOpenDelayMillis.takeUnless { !stored.hoverDelayMigrated && (it == 2_000 || it == 500 || it == 3_000) }
+                        ?: DefaultHoverPreviewOpenDelayMillis,
                 ),
                 hoverPreviewTrailerEnabled = stored.hoverPreviewTrailerEnabled,
                 hoverPreviewTrailerSoundEnabled = stored.hoverPreviewTrailerSoundEnabled,
@@ -211,6 +214,7 @@ object PosterCardStyleRepository {
                     hoverPreviewTrailerEnabled = _uiState.value.hoverPreviewTrailerEnabled,
                     hoverPreviewTrailerSoundEnabled = _uiState.value.hoverPreviewTrailerSoundEnabled,
                     hoverPreviewTrailerStartSeconds = _uiState.value.hoverPreviewTrailerStartSeconds,
+                    hoverDelayMigrated = true,
                 ),
             ),
         )
@@ -218,8 +222,7 @@ object PosterCardStyleRepository {
 }
 
 private fun normalizeHoverPreviewOpenDelayMillis(rawDelayMillis: Int): Int {
-    // Earlier builds stored 2000 or 500 as the default; move them to the 3 s default.
-    val delayMillis = if (rawDelayMillis == 2_000 || rawDelayMillis == 500) DefaultHoverPreviewOpenDelayMillis else rawDelayMillis
+    val delayMillis = rawDelayMillis
     return ((delayMillis.coerceIn(
         MinHoverPreviewOpenDelayMillis,
         MaxHoverPreviewOpenDelayMillis,

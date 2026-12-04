@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -563,6 +564,9 @@ private fun NuvioPosterShape.cardWidth(basePosterWidthDp: Int): Dp =
         NuvioPosterShape.Square -> basePosterWidthDp.dp
         NuvioPosterShape.Landscape -> landscapePosterWidth(basePosterWidthDp)
     }
+/** How long the pointer must rest on a poster before it grows. */
+private const val DesktopPosterHoverDwellMillis = 220L
+
 @Composable
 internal fun Modifier.desktopPosterHoverScale(
     enabled: Boolean = true,
@@ -571,8 +575,19 @@ internal fun Modifier.desktopPosterHoverScale(
     if (!enabled || !isDesktop) return this
 
     val hovered by interactionSource.collectIsHoveredAsState()
+    // Netflix-style: a card only grows once the pointer rests on it, so sweeping the mouse
+    // across a row doesn't make every card pop on the way past.
+    var dwelled by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(hovered) {
+        if (hovered) {
+            kotlinx.coroutines.delay(DesktopPosterHoverDwellMillis)
+            dwelled = true
+        } else {
+            dwelled = false
+        }
+    }
     val scale by animateFloatAsState(
-        targetValue = if (hovered) DesktopPosterHoverScale else 1f,
+        targetValue = if (hovered && dwelled) DesktopPosterHoverScale else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow,

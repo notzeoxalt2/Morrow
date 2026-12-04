@@ -900,8 +900,14 @@ internal fun ProviderFilterRow(
     showCartoons: Boolean = StreamsRepository.uiState.value.isCartoonTitle,
 ) {
     // Keep completed zero-result sources visible so users can tell they were checked.
+    // A tapped provider moves to the front of its chips and the row scrolls back to the start,
+    // so the chosen provider is always in view without hunting for it.
     val addonGroups = groups.providerSections().sortedForProviderView(selectedFilter)
+        .sortedBy { if (it.addonId == selectedFilter) 0 else 1 }
     val scrollState = rememberScrollState()
+    androidx.compose.runtime.LaunchedEffect(selectedFilter) {
+        if (selectedFilter != null && !selectedFilter.startsWith("category:")) scrollState.animateScrollTo(0)
+    }
 
     Row(
         modifier = modifier

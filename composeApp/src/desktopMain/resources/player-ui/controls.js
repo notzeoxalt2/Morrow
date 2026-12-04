@@ -476,6 +476,7 @@ const chromeInteractionSelector = [
   ".skip-prompt",
   ".next-episode-card",
   ".hover-popover",
+  ".window-controls",
 ].join(",");
 
 const RELATIVE_SEEK_OFFSETS_MS = {
@@ -993,6 +994,9 @@ const setModalVisibility = (modal, visible, animated = true) => {
     modal.dataset.modalState = "open";
     modal.hidden = false;
     modal.classList.remove("modal-closing");
+    // Commit the closed (transparent, offset) style first; otherwise the browser jumps
+    // straight from display:none to the open state and the fade/slide never plays.
+    void modal.offsetWidth;
     window.requestAnimationFrame(() => {
       if (modal.dataset.modalState === "open") {
         modal.classList.add("modal-visible");
@@ -2308,12 +2312,7 @@ const renderOpeningOverlay = suppress => {
 
   openingTitle.textContent = titleText;
   openingTitle.hidden = Boolean(logoUrl || !titleText);
-  // Netflix-style loading: black screen, one red ring, title + episode small at the top-left.
-  openingSpinner.hidden = false;
-  const headingTitle = document.getElementById("openingHeadingTitle");
-  const headingEpisode = document.getElementById("openingHeadingEpisode");
-  if (headingTitle) headingTitle.textContent = String(state.title || titleText || "").trim();
-  if (headingEpisode) headingEpisode.textContent = String(state.episodeText || "").trim();
+  openingSpinner.hidden = Boolean(logoUrl || titleText);
 
   openingMessage.textContent = messageText;
   openingStatus.hidden = !(messageText || showHorizontalProgress);
@@ -3449,6 +3448,7 @@ volumeButton.addEventListener("click", () => {
 });
 
 window.playerUpdate = update => {
+  syncWindowControls(update.windowChrome);
   const durationMs = Math.round((Number(update.duration) || 0) * 1000);
   let positionMs = Math.round((Number(update.position) || 0) * 1000);
   if (isScrubbing) {
@@ -3470,10 +3470,15 @@ window.playerUpdate = update => {
       positionMs = pendingSeekTargetMs;
     }
   }
-  const reportedBuffered = Number(update.buffered ?? update.bufferedPositionMs ?? update.demuxerCacheTime ?? update.cacheTime);
-  const bufferedPositionMs = Number.isFinite(reportedBuffered)
-    ? (reportedBuffered > 10000 ? Math.round(reportedBuffered) : Math.round(reportedBuffered * 1000))
-    : state.bufferedPositionMs;
+  // The native bridge sends bufferedPositionMs in ms (the whole duration for local or fully
+  // cached files); older fields may be seconds or ms.
+  const nativeBufferedMs = Number(update.bufferedPositionMs);
+  const reportedBuffered = Number(update.buffered ?? update.demuxerCacheTime ?? update.cacheTime);
+  const bufferedPositionMs = Number.isFinite(nativeBufferedMs) && nativeBufferedMs >= 0
+    ? Math.round(nativeBufferedMs)
+    : Number.isFinite(reportedBuffered)
+      ? (reportedBuffered > 10000 ? Math.round(reportedBuffered) : Math.round(reportedBuffered * 1000))
+      : state.bufferedPositionMs;
   const reportedVolumeLevel = Number(update.volumeLevel);
   const volumeLevel = Number.isFinite(reportedVolumeLevel)
     ? clampVolumeLevel(reportedVolumeLevel)
@@ -3591,6 +3596,47 @@ window.playerControls = nextState => {
   }
 };
 
+
+// ---- Window buttons (Windows custom title bar: the app has no system caption) ----
+// The bridge sends windowChrome flags with every update: 8 = custom title bar active (not
+// fullscreen), 4 = maximized. With 0 the system caption is there and these stay hidden.
+const windowControls = document.getElementById("windowControls");
+let windowChromeFlags = -1;
+const syncWindowControls = flags => {
+  if (flags === undefined || flags === null) return;  // update without window info
+  const value = Number(flags) || 0;
+  if (value === windowChromeFlags || !windowControls) return;
+  windowChromeFlags = value;
+  const active = (value & 8) !== 0;
+  const maximized = (value & 4) !== 0;
+  windowControls.hidden = !active;
+  root.classList.toggle("window-chrome", active);
+  root.classList.toggle("window-maximized", maximized);
+  const maximizeButton = document.getElementById("windowMaximizeButton");
+  if (maximizeButton) maximizeButton.setAttribute("aria-label", maximized ? "Restore" : "Maximize");
+};
+[
+  ["windowMinimizeButton", "windowMinimize"],
+  ["windowMaximizeButton", "windowToggleMaximize"],
+  ["windowCloseButton", "windowClose"],
+].forEach(([id, message]) => {
+  const button = document.getElementById(id);
+  if (!button) return;
+  button.addEventListener("click", event => {
+    event.stopPropagation();
+    send(message, 0);
+  });
+  button.addEventListener("dblclick", event => event.stopPropagation());
+});
+// Empty space along the top edge moves the window (like a title bar).
+root.addEventListener("pointerdown", event => {
+  if (state.isInPip || event.button !== 0 || !root.classList.contains("window-chrome")) return;
+  if (event.clientY > 44) return;
+  if (event.target.closest("button, input, select, textarea, [data-command], a, .modal-layer, .hover-popover, .window-controls")) return;
+  if (activeModal) return;
+  event.preventDefault();
+  send("dragWindow", 0);
+});
 
 const isControlsSurfaceEvent = event => {
   if (activeModal) return true;
@@ -4278,7 +4324,7 @@ window.__morrowHoverPopovers = (() => {
     subtitles: document.querySelector('.action-pill .action[data-command="subtitles"]'),
     speed: document.querySelector('.action-pill .action[data-command="speed"]'),
     next: nextEpisodeButton,
-    episodes: episodesButton,
+    // Episodes opens the original side panel (renderEpisodesModal), not a hover popover.
   };
   const popovers = {};
   const signatures = {};
@@ -4303,8 +4349,7 @@ window.__morrowHoverPopovers = (() => {
   const kindForCommand = {
     subtitles: "subtitles",
     speed: "speed",
-    episodes: "episodes",
-    playNextEpisode: "next",
+    // Next Episode: hover shows the peek card, a click plays it straight away (Netflix).
   };
 
   const isDesktop = () => Boolean(desktopQuery && desktopQuery.matches);
@@ -4354,6 +4399,9 @@ window.__morrowHoverPopovers = (() => {
     });
     pop.addEventListener("pointerleave", event => {
       if (event.pointerType && event.pointerType !== "mouse") return;
+      // Chromium also fires pointerleave on the panel when the pointer crosses from its
+      // ::before hover bridge into one of its own rows. That isn't leaving the panel.
+      if (event.relatedTarget && pop.contains(event.relatedTarget)) return;
       if (volumeDragging || pinned) return;
       scheduleClose();
     });
@@ -5019,9 +5067,10 @@ window.__morrowHoverPopovers = (() => {
       if (immediate || prefersReducedMotion) {
         pop.hidden = true;
       } else {
+        // Hide only after the 200 ms fade-out has finished, so it is never cut short.
         hideTimer = window.setTimeout(() => {
           if (openKind !== kind) pop.hidden = true;
-        }, 140);
+        }, 230);
       }
     }
     noteChromeActivity(true);
@@ -5051,7 +5100,10 @@ window.__morrowHoverPopovers = (() => {
     if (!openKind || pinned) return;
     window.clearTimeout(closeTimer);
     closeTimer = window.setTimeout(() => {
+      closeTimer = 0;
       const closedKind = openKind;
+      // The pointer came back onto the panel or its button: stay open (no flicker).
+      if (popovers[closedKind]?.matches(":hover") || anchors[closedKind]?.matches(":hover")) return;
       close(false, true);
       if (hoveredKind && hoveredKind !== closedKind && !openTimer) scheduleOpen(hoveredKind);
     }, CLOSE_DELAY_MS);
@@ -5103,6 +5155,11 @@ window.__morrowHoverPopovers = (() => {
   // same popover the hover shows; clicking again closes it. Returns false when the popover
   // can't be used (narrow window, keyboard activation, PiP...), so the old modal opens.
   const handleButtonClick = (command, event) => {
+    // Next Episode plays on click; drop its peek so it doesn't linger over the new episode.
+    if (command === "playNextEpisode") {
+      if (openKind === "next") close(true);
+      return false;
+    }
     const kind = kindForCommand[command];
     if (!kind || !isDesktop()) return false;
     if (event && event.detail === 0) return false;

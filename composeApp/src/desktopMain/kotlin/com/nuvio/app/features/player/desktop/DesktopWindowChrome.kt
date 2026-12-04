@@ -3,8 +3,8 @@ package com.nuvio.app.features.player.desktop
 import androidx.compose.ui.awt.ComposeWindow
 import java.awt.Window
 
-private const val NuvioWindowBackgroundRgb = 0x0D0D0D
-private const val NuvioWindowTextRgb = 0xF5F7F8
+private const val NuvioWindowBackgroundRgb = 0x000000
+private const val NuvioWindowTextRgb = 0x8A8A8A
 
 /**
  * Configures Apple's native full-window-content title bar before AWT creates the

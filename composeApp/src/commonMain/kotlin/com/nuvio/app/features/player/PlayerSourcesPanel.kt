@@ -119,10 +119,15 @@ fun PlayerSourcesPanel(
             Spacer(Modifier.height(16.dp))
 
             if (addonGroups.isNotEmpty()) {
+                val chipScroll = rememberScrollState()
+                val selectedProvider = streamsUiState.selectedFilter
+                androidx.compose.runtime.LaunchedEffect(selectedProvider) {
+                    if (selectedProvider != null) chipScroll.animateScrollTo(0)
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
+                        .horizontalScroll(chipScroll)
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
@@ -131,7 +136,7 @@ fun PlayerSourcesPanel(
                         isSelected = streamsUiState.selectedFilter == null,
                         onClick = { onFilterSelected(null) },
                     )
-                    addonGroups.forEach { group ->
+                    addonGroups.sortedBy { if (it.addonId == selectedProvider) 0 else 1 }.forEach { group ->
                         AddonFilterChip(
                             label = "${com.nuvio.app.features.streams.providerDisplayName(group.addonName)} · ${if (group.isLoading) "…" else group.streams.size}",
                             isSelected = streamsUiState.selectedFilter == group.addonId,

@@ -107,6 +107,11 @@ internal object DesktopStorage {
             properties.getProperty(key)
         }
 
+        fun keys(): Set<String> = synchronized(lock) {
+            ensureLoaded()
+            properties.stringPropertyNames()
+        }
+
         fun putString(key: String, value: String?) = synchronized(lock) {
             ensureLoaded()
             val changed = if (value == null) {

@@ -84,6 +84,13 @@ internal object NativePlayerBridge {
         borderColorRgb: Int,
         textColorRgb: Int,
     )
+    /** Windows: removes the system caption and hooks hit-testing; false = keep the caption. */
+    external fun installCustomTitleBar(windowHwnd: Long, listener: WindowChromeStateListener): Boolean
+    /** Client-pixel bounds of the app-drawn maximize button (reported as HTMAXBUTTON). */
+    external fun setCustomTitleBarMaxButton(windowHwnd: Long, left: Int, top: Int, right: Int, bottom: Int)
+    external fun beginCustomTitleBarDrag(windowHwnd: Long)
+    /** 0 = minimize, 1 = maximize/restore, 2 = close. */
+    external fun windowSystemCommand(windowHwnd: Long, command: Int)
     external fun setWindowBorderlessFullscreen(
         windowHwnd: Long,
         fullscreen: Boolean,

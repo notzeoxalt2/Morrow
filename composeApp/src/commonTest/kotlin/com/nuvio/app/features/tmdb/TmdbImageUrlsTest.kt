@@ -15,10 +15,19 @@ class TmdbImageUrlsTest {
     }
 
     @Test
-    fun `other tmdb sizes remain unchanged`() {
-        val posterUrl = "https://image.tmdb.org/t/p/w500/poster.jpg"
+    fun `smaller tmdb backdrops are upgraded to original`() {
+        assertEquals(
+            "https://image.tmdb.org/t/p/original/backdrop.jpg",
+            originalTmdbImageUrl("https://image.tmdb.org/t/p/w780/backdrop.jpg"),
+        )
+    }
 
-        assertEquals(posterUrl, originalTmdbImageUrl(posterUrl))
+    @Test
+    fun `metahub medium backgrounds are upgraded to original`() {
+        assertEquals(
+            "https://images.metahub.space/background/original/tt0111161/img",
+            originalTmdbImageUrl("https://images.metahub.space/background/medium/tt0111161/img"),
+        )
     }
 
     @Test

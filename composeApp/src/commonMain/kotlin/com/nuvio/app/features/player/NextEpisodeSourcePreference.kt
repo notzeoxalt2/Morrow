@@ -8,6 +8,11 @@ internal data class NextEpisodeSourcePreference(
 ) {
     val hasIdentity: Boolean get() = !providerId.isNullOrBlank() || providerName.isNotBlank()
 
+    /** True when [group] is the provider the current episode plays from. */
+    fun isProviderGroup(group: com.nuvio.app.features.streams.AddonStreamGroup): Boolean =
+        if (!providerId.isNullOrBlank()) group.addonId == providerId || group.streams.any { it.addonId == providerId }
+        else providerName.isNotBlank() && group.addonName.equals(providerName, ignoreCase = true)
+
     fun matches(streams: List<StreamItem>): List<StreamItem> {
         val providerStreams = streams.filter { stream ->
         val sameProvider = if (!providerId.isNullOrBlank()) stream.addonId == providerId

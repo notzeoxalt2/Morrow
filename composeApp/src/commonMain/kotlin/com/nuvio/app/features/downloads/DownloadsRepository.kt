@@ -16,6 +16,7 @@ import org.jetbrains.compose.resources.getString
 
 object DownloadsRepository {
     private const val MaxDownloadAttempts = 3
+    private const val DuplicateEnqueueWindowMs = 3_000L
 
     private val _uiState = MutableStateFlow(DownloadsUiState())
     val uiState: StateFlow<DownloadsUiState> = _uiState.asStateFlow()
@@ -139,6 +140,14 @@ object DownloadsRepository {
         var replacedExisting = false
         val currentItems = _uiState.value.items.toMutableList()
         val existing = currentItems.firstOrNull { it.logicalContentKey == logicalKey }
+        // A double tap (or a second request from another screen) for the same source while it
+        // is still downloading must not cancel it and start a duplicate.
+        if (existing != null &&
+            existing.status == DownloadStatus.Downloading &&
+            (existing.sourceUrl == sourceUrl || now - existing.createdAtEpochMs < DuplicateEnqueueWindowMs)
+        ) {
+            return DownloadEnqueueResult.Started
+        }
         if (existing != null) {
             replacedExisting = true
             activeHandles.remove(existing.id)?.cancel()

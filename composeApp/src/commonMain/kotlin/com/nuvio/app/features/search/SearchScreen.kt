@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -614,6 +615,8 @@ private fun SearchEmptyStateCard(
     )
 }
 
+private const val RECENT_SEARCHES_COLLAPSED = 3
+
 @Composable
 internal fun SearchRecentSection(
     recentSearches: List<String>,
@@ -634,12 +637,27 @@ internal fun SearchRecentSection(
             color = MaterialTheme.colorScheme.onBackground,
         )
         Spacer(modifier = Modifier.height(4.dp))
-        recentSearches.forEachIndexed { index, recentQuery ->
+        // Compact: the last 3 searches, the rest behind "Show more".
+        var expanded by remember { mutableStateOf(false) }
+        val shown = if (expanded) recentSearches else recentSearches.take(RECENT_SEARCHES_COLLAPSED)
+        shown.forEachIndexed { index, recentQuery ->
             SearchRecentRow(
                 query = recentQuery,
                 onSearchPress = { onSearchPress(recentQuery) },
                 onRemovePress = { onRemoveSearch(recentQuery) },
                 focusRequester = if (index == 0) firstRowFocusRequester else null,
+            )
+        }
+        if (recentSearches.size > RECENT_SEARCHES_COLLAPSED) {
+            Text(
+                text = if (expanded) "Show less" else "Show more (${recentSearches.size - RECENT_SEARCHES_COLLAPSED})",
+                modifier = Modifier
+                    .tvFocusOutline(12.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(modifier = Modifier.height(6.dp))

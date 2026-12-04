@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -57,6 +58,12 @@ import nuvio.composeapp.generated.resources.desktop_nav_my_list
 import nuvio.composeapp.generated.resources.desktop_nav_tv_shows
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+
+/**
+ * Width the desktop window's own minimize/maximize/close buttons take at the top right (Windows
+ * custom title bar). The nav bar keeps its right-hand items clear of them. 0 elsewhere.
+ */
+internal val LocalDesktopWindowControlsInset = staticCompositionLocalOf { 0.dp }
 
 @Composable
 internal fun DesktopNavigationBar(
@@ -123,7 +130,13 @@ internal fun DesktopNavigationBar(
                             .background(Color(0xCC171315), RoundedCornerShape(22.dp))
                             .padding(horizontal = 18.dp)
                     } else {
-                        Modifier.padding(contentPadding).padding(horizontal = 36.dp)
+                        val windowControlsInset = LocalDesktopWindowControlsInset.current
+                        Modifier
+                            .padding(contentPadding)
+                            .padding(
+                                start = 36.dp,
+                                end = if (windowControlsInset > 0.dp) windowControlsInset + 16.dp else 36.dp,
+                            )
                     },
                 )
                 .onPreviewKeyEvent { event ->

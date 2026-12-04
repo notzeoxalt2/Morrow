@@ -800,6 +800,8 @@ object StreamsRepository {
                             )
                             return@launch
                         }
+                        val timingStart = kotlin.time.TimeSource.Monotonic.markNow()
+                        var timingQueuedMs = -1L
                         val completion = try {
                         // Only AniList-entry adapters need the installment crosswalk.
                         // Season-local and flat/absolute adapters can begin immediately.
@@ -861,6 +863,7 @@ object StreamsRepository {
                                     isEmpty = { it.matched.isEmpty() },
                                   ) {
                                     pluginSemaphore.withPermit {
+                                        if (timingQueuedMs < 0) timingQueuedMs = timingStart.elapsedNow().inWholeMilliseconds
                                         withTimeoutOrNull(pluginExecutionTimeoutMs(scraper.id) + 1_000L) {
                                             PluginRepository.executeScraper(
                                                 scraper = scraper,
@@ -931,6 +934,13 @@ object StreamsRepository {
                                 streams = emptyList(),
                                 error = t.message ?: "Scraper failed",
                             )
+                        }
+                        if (completion is StreamLoadCompletion.PluginScraper) {
+                            val total = timingStart.elapsedNow().inWholeMilliseconds
+                            log.i {
+                                "ProviderTiming ${scraper.name}: sinceTap=${lastLoad?.startedAtMark?.elapsedNow()?.inWholeMilliseconds}ms total=${total}ms queued=${timingQueuedMs}ms " +
+                                    "streams=${completion.streams.size} error=${completion.error?.take(60)}"
+                            }
                         }
                         publishCompletion(completion)
                         // Per-device score: providers that keep finding nothing here move back.

@@ -204,6 +204,20 @@ import com.nuvio.app.core.ui.handleMouseBackForward
 import androidx.compose.ui.ExperimentalComposeUiApi
 import com.nuvio.app.features.player.dispatchNavigationBack
 
+// Remembers, for this process, which content generation/profile has already shown its root
+// content. A remount of MainAppContent for the same profile (not a profile switch) must not
+// bring the launch overlay back, because its readiness only flips once per mount.
+private object RootContentLaunchMemory {
+    private var shownKey: Pair<Int, Int?>? = null
+
+    fun wasShown(generation: Int, profileIndex: Int?): Boolean =
+        shownKey == (generation to profileIndex)
+
+    fun markShown(generation: Int, profileIndex: Int?) {
+        shownKey = generation to profileIndex
+    }
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class, ExperimentalComposeUiApi::class)
 @Composable
 internal fun MainAppContent(
@@ -392,7 +406,10 @@ internal fun MainAppContent(
         0
     }
     var initialHomeReady by rememberSaveable(ownsAppRuntime, appContentGeneration) {
-        mutableStateOf(!ownsAppRuntime)
+        mutableStateOf(
+            !ownsAppRuntime ||
+                RootContentLaunchMemory.wasShown(appContentGeneration, profileState.activeProfile?.profileIndex),
+        )
     }
     var offlineLaunchRouteHandled by rememberSaveable { mutableStateOf(false) }
     var networkToastBaselineReady by rememberSaveable { mutableStateOf(false) }
@@ -665,6 +682,9 @@ internal fun MainAppContent(
         onRootContentReady,
     ) {
         if (ownsAppRuntime) {
+            if (rootContentReady) {
+                RootContentLaunchMemory.markShown(appContentGeneration, profileState.activeProfile?.profileIndex)
+            }
             onRootContentReady?.invoke(rootContentReady)
         }
     }
@@ -1060,7 +1080,9 @@ internal fun MainAppContent(
         }
 
         fun openDownloadedItem(item: DownloadItem) {
-            val sourceUrl = DownloadsRepository.playableLocalFileUri(item) ?: return
+            // Finished downloads play from disk; one still downloading plays its online link.
+            val localUrl = DownloadsRepository.playableLocalFileUri(item)
+            val sourceUrl = localUrl ?: item.sourceUrl.takeIf { it.isNotBlank() } ?: return
             val resumeEntry = item.videoId
                 .takeIf { it.isNotBlank() }
                 ?.let(WatchProgressRepository::progressForVideo)
@@ -1070,9 +1092,9 @@ internal fun MainAppContent(
                 profileId = activePlaybackProfileId,
                 title = item.title,
                 sourceUrl = sourceUrl,
-                sourceHeaders = emptyMap(),
-                sourceResponseHeaders = emptyMap(),
-                externalSubtitles = DownloadSubtitles.localSubtitles(sourceUrl),
+                sourceHeaders = if (localUrl == null) item.sourceHeaders else emptyMap(),
+                sourceResponseHeaders = if (localUrl == null) item.sourceResponseHeaders else emptyMap(),
+                externalSubtitles = if (localUrl != null) DownloadSubtitles.localSubtitles(sourceUrl) else item.sourceSubtitles,
                 streamType = null,
                 logo = item.logo,
                 poster = item.poster,

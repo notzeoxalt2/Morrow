@@ -18,6 +18,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import com.nuvio.app.features.streams.StreamsUiState
+
 
 internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
     previousJob: Job?,
@@ -115,6 +117,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             season = nextVideo.season,
             episode = nextVideo.episode,
             title = title,
+            preferredProviderId = sourcePreference.providerId?.takeIf { keepCurrentServer },
         )
 
         val installedAddonNames = AddonRepository.uiState.value.addons
@@ -180,9 +183,39 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             )
         }
 
+        // Same provider first; once it has answered without this episode,
+        // take the best stream from any provider instead of waiting for every provider to finish.
+        fun sameProviderSettled(state: StreamsUiState): Boolean {
+            val own = state.groups.filter(sourcePreference::isProviderGroup)
+            // No time limit: the viewer's provider gets to answer. Only fall back once it has
+            // finished without this episode (or every provider is done).
+            return (own.isNotEmpty() && own.none { it.isLoading }) || !state.isAnyLoading
+        }
+
+        fun selectAnyProvider(streams: List<StreamItem>): StreamItem? =
+            StreamAutoPlaySelector.selectAutoPlayStream(
+                streams = rankFallbackStreams(streams, currentStreamLabel),
+                mode = StreamAutoPlayMode.FIRST_STREAM,
+                regexPattern = "",
+                source = StreamAutoPlaySource.ALL_SOURCES,
+                installedAddonNames = installedAddonNames,
+                selectedAddons = emptySet(),
+                selectedPlugins = emptySet(),
+                preferredBingeGroup = preferredBingeGroup,
+                preferBingeGroupInSelection = settings.streamAutoPlayPreferBingeGroup,
+                bingeGroupOnly = false,
+                debridEnabled = debridSettings.canResolvePlayableLinks,
+                activeResolverProviderId = debridSettings.activeResolverProviderId,
+            )
+
+        fun selectWithFallback(streams: List<StreamItem>): StreamItem? =
+            trySelectStream(streams) ?: if (
+                keepCurrentServer && sameProviderSettled(PlayerStreamsRepository.episodeStreamsState.value)
+            ) selectAnyProvider(streams) else null
+
         val selectionCoordinator = NextEpisodeStreamSelectionCoordinator(
-            selectAfterDelay = ::trySelectStream,
-            selectPreferred = ::tryBingeGroupOnly,
+            selectAfterDelay = ::selectWithFallback,
+            selectPreferred = { streams -> tryBingeGroupOnly(streams) ?: if (keepCurrentServer) selectWithFallback(streams) else null },
         )
 
         fun applySelectionDecision(decision: NextEpisodeStreamSelectionDecision) {
@@ -200,6 +233,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             }
         }
 
+
         val timeoutMs = timeoutSeconds * 1_000L
         val isBoundedTimeout = timeoutSeconds in 1..30
 
@@ -213,7 +247,7 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
         innerJob.cancel()
         if (completed == null && !autoSelectTriggered) {
             val allStreams = PlayerStreamsRepository.episodeStreamsState.value.groups.flatMap { it.streams }
-            trySelectStream(allStreams)?.let(::selectStream) ?: finishWithoutSelection()
+            selectWithFallback(allStreams)?.let(::selectStream) ?: finishWithoutSelection()
         }
 
         onSearchingChanged(false)
@@ -235,4 +269,42 @@ internal fun CoroutineScope.launchPlayerNextEpisodeAutoPlay(
             onNextEpisodeCardVisibleChanged(false)
         }
     }
+}
+
+private val fallbackLanguageWords = Regex(
+    """\b(hindi|english|tamil|telugu|malayalam|bengali|japanese|korean|dual|multi|dub|sub)\b""",
+    RegexOption.IGNORE_CASE,
+)
+private val fallbackQualityRegex = Regex("""(\d{3,4})p""", RegexOption.IGNORE_CASE)
+
+/**
+ * Fallback order when the current provider has no copy of the next episode: same audio language
+ * first (a Hindi stream stays Hindi), then the quality closest to what was playing (never a drop
+ * while an equal or better copy exists).
+ */
+private fun rankFallbackStreams(streams: List<StreamItem>, currentLabel: String): List<StreamItem> {
+    val currentLanguages = fallbackLanguageWords.findAll(currentLabel).map { it.value.lowercase() }.toSet()
+    val currentQuality = fallbackQualityRegex.find(currentLabel)?.groupValues?.get(1)?.toIntOrNull() ?: 1080
+    fun quality(stream: StreamItem): Int =
+        fallbackQualityRegex.find("${stream.streamLabel} ${stream.name.orEmpty()} ${stream.title.orEmpty()}")
+            ?.groupValues?.get(1)?.toIntOrNull() ?: 0
+    return streams.sortedWith(
+        compareBy<StreamItem>(
+            { stream ->
+                if (currentLanguages.isEmpty()) 0 else {
+                    val langs = fallbackLanguageWords.findAll("${stream.streamLabel} ${stream.name.orEmpty()} ${stream.title.orEmpty()}")
+                        .map { it.value.lowercase() }.toSet()
+                    if (langs.intersect(currentLanguages).isNotEmpty()) 0 else 1
+                }
+            },
+            { stream ->
+                val q = quality(stream)
+                when {
+                    q <= 0 -> 500
+                    q < currentQuality -> 1000 + (currentQuality - q)
+                    else -> q - currentQuality
+                }
+            },
+        ),
+    )
 }

@@ -558,11 +558,33 @@ internal fun PlayerScreenRuntime.seekOrSwitchForSeek(targetMs: Long, force: Bool
         }
         .distinctBy { it.playableDirectUrl }
         .toList()
-    // Prefer verified links, then 1080p+ (lists are already best-first per provider).
+    // Keep what the viewer had: same quality or better (never a drop to 480p), same audio
+    // language, same provider when it has a seekable copy, and verified links first.
+    val currentText = "${activeStreamTitle.orEmpty()} ${activeStreamSubtitle.orEmpty()}"
+    val currentQuality = Regex("""(\d{3,4})p""", RegexOption.IGNORE_CASE).find(currentText)
+        ?.groupValues?.get(1)?.toIntOrNull()
+        ?: if (Regex("""\b4k\b""", RegexOption.IGNORE_CASE).containsMatchIn(currentText)) 2160 else 1080
+    val languageWords = Regex("""\b(hindi|english|tamil|telugu|malayalam|bengali|japanese|korean|dual|multi)\b""", RegexOption.IGNORE_CASE)
+    val currentLanguages = languageWords.findAll(currentText).map { it.value.lowercase() }.toSet()
+    fun qualityPenalty(stream: StreamItem): Int {
+        val q = com.nuvio.app.features.streams.streamQualityRank(stream)
+        return when {
+            q <= 0 -> 500
+            q < currentQuality -> 1000 + (currentQuality - q)
+            else -> q - currentQuality
+        }
+    }
     val best = candidates.sortedWith(
         compareBy<StreamItem>(
+            { if (qualityPenalty(it) >= 1000) 1 else 0 },
+            {
+                val langs = languageWords.findAll("${it.streamLabel} ${it.name.orEmpty()} ${it.title.orEmpty()}")
+                    .map { m -> m.value.lowercase() }.toSet()
+                if (currentLanguages.isEmpty() || langs.intersect(currentLanguages).isNotEmpty()) 0 else 1
+            },
+            { if (!activeProviderAddonId.isNullOrBlank() && it.addonId == activeProviderAddonId) 0 else 1 },
             { if (it.behaviorHints.morrowCheck.equals("ok", true)) 0 else 1 },
-            { if (com.nuvio.app.features.streams.streamQualityRank(it) >= 1080) 0 else 1 },
+            ::qualityPenalty,
         ),
     ).firstOrNull()
     if (best == null) {

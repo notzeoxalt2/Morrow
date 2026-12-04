@@ -330,6 +330,322 @@ void reapplyDwmWindowChrome(HWND hwnd) {
     applyDwmWindowChrome(hwnd, colors.darkMode, colors.caption, colors.border, colors.text);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Custom title bar for the main (AWT) window: the system caption strip is removed and the app's
+// own top bar reaches the top edge. Resize borders, Aero Snap, the shadow and the rounded corners
+// stay because the window keeps WS_CAPTION | WS_THICKFRAME; only the caption's client inset goes.
+//   WM_NCCALCSIZE  : client area starts at the window's top edge (below the resize frame when
+//                    maximized, so nothing is cut off).
+//   WM_NCHITTEST   : a thin top band resizes; the app's maximize button reports HTMAXBUTTON so
+//                    Windows 11 shows its snap-layout flyout there.
+// Dragging is started by the app (beginCustomTitleBarDrag) from empty areas of its top bar.
+// Borderless fullscreen removes WS_CAPTION, which switches all of this off until it comes back.
+// ---------------------------------------------------------------------------------------------
+constexpr UINT kMsgCustomFrameDrag = WM_APP + 0x3A1;
+constexpr int kCustomFrameHoverMax = 1;
+constexpr int kCustomFramePressedMax = 2;
+constexpr int kCustomFrameMaximized = 4;
+constexpr int kCustomFrameActive = 8;
+
+struct CustomFrameState {
+    WNDPROC oldProc = nullptr;
+    RECT maxButton = {0, 0, 0, 0};  // client pixels; empty = none
+    bool hover = false;
+    bool pressed = false;
+    jobject listener = nullptr;     // global ref, onWindowChromeState(int)
+    jmethodID listenerMethod = nullptr;
+    int lastFlags = -1;
+};
+
+std::mutex gCustomFrameMutex;
+std::unordered_map<HWND, CustomFrameState> gCustomFrames;
+JavaVM *gCustomFrameVm = nullptr;
+
+typedef UINT(WINAPI *GetDpiForWindowFn)(HWND);
+typedef int(WINAPI *GetSystemMetricsForDpiFn)(int, UINT);
+
+int customFrameResizeBorder(HWND hwnd) {
+    static GetDpiForWindowFn getDpiForWindow = reinterpret_cast<GetDpiForWindowFn>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+    static GetSystemMetricsForDpiFn getMetricsForDpi = reinterpret_cast<GetSystemMetricsForDpiFn>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetSystemMetricsForDpi"));
+    if (getDpiForWindow && getMetricsForDpi) {
+        const UINT dpi = getDpiForWindow(hwnd);
+        if (dpi > 0) return getMetricsForDpi(SM_CYFRAME, dpi) + getMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+    }
+    return GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+}
+
+bool customFrameCaptionStyle(HWND hwnd) {
+    return (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
+}
+
+bool customFrameActive(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    {
+        std::lock_guard<std::mutex> lock(gCustomFrameMutex);
+        if (gCustomFrames.find(hwnd) == gCustomFrames.end()) return false;
+    }
+    return customFrameCaptionStyle(hwnd);
+}
+
+// Tells the app (on the window's own thread) when hover/press on the max button, the maximized
+// state or the custom frame itself changes, so it can redraw its caption buttons.
+void customFrameNotify(HWND hwnd) {
+    jobject listener = nullptr;
+    jmethodID method = nullptr;
+    int flags = 0;
+    {
+        std::lock_guard<std::mutex> lock(gCustomFrameMutex);
+        auto it = gCustomFrames.find(hwnd);
+        if (it == gCustomFrames.end()) return;
+        CustomFrameState &state = it->second;
+        if (state.hover) flags |= kCustomFrameHoverMax;
+        if (state.pressed) flags |= kCustomFramePressedMax;
+        if (IsZoomed(hwnd)) flags |= kCustomFrameMaximized;
+        if (customFrameCaptionStyle(hwnd)) flags |= kCustomFrameActive;
+        if (flags == state.lastFlags) return;
+        state.lastFlags = flags;
+        listener = state.listener;
+        method = state.listenerMethod;
+    }
+    if (!listener || !method || !gCustomFrameVm) return;
+    JNIEnv *env = nullptr;
+    jint status = gCustomFrameVm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+    if (status == JNI_EDETACHED) {
+        if (gCustomFrameVm->AttachCurrentThreadAsDaemon(reinterpret_cast<void **>(&env), nullptr) != JNI_OK) return;
+    } else if (status != JNI_OK) {
+        return;
+    }
+    env->CallVoidMethod(listener, method, (jint)flags);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+}
+
+void customFrameSetHover(HWND hwnd, bool hover, bool clearPressed) {
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(gCustomFrameMutex);
+        auto it = gCustomFrames.find(hwnd);
+        if (it == gCustomFrames.end()) return;
+        if (it->second.hover != hover) { it->second.hover = hover; changed = true; }
+        if (clearPressed && it->second.pressed) { it->second.pressed = false; changed = true; }
+    }
+    if (changed) customFrameNotify(hwnd);
+}
+
+void customFrameSetPressed(HWND hwnd, bool pressed) {
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(gCustomFrameMutex);
+        auto it = gCustomFrames.find(hwnd);
+        if (it == gCustomFrames.end()) return;
+        if (it->second.pressed != pressed) { it->second.pressed = pressed; changed = true; }
+    }
+    if (changed) customFrameNotify(hwnd);
+}
+
+LRESULT CALLBACK customFrameWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    WNDPROC oldProc = nullptr;
+    RECT maxButton = {0, 0, 0, 0};
+    bool pressed = false;
+    {
+        std::lock_guard<std::mutex> lock(gCustomFrameMutex);
+        auto it = gCustomFrames.find(hwnd);
+        if (it != gCustomFrames.end()) {
+            oldProc = it->second.oldProc;
+            maxButton = it->second.maxButton;
+            pressed = it->second.pressed;
+        }
+    }
+    if (!oldProc) return DefWindowProcW(hwnd, message, wParam, lParam);
+    const bool active = customFrameCaptionStyle(hwnd);
+
+    switch (message) {
+    case WM_NCCALCSIZE:
+        if (wParam && active) {
+            auto *params = reinterpret_cast<NCCALCSIZE_PARAMS *>(lParam);
+            const LONG originalTop = params->rgrc[0].top;
+            LRESULT result = CallWindowProcW(oldProc, hwnd, message, wParam, lParam);
+            // Keep the standard left/right/bottom frame; drop the caption. A maximized window
+            // hangs over the monitor edge by the frame size, so start the client below that.
+            params->rgrc[0].top = originalTop + (IsZoomed(hwnd) ? customFrameResizeBorder(hwnd) : 0);
+            return result;
+        }
+        break;
+    case WM_NCHITTEST:
+        if (active) {
+            LRESULT result = CallWindowProcW(oldProc, hwnd, message, wParam, lParam);
+            POINT point = {(LONG)(short)LOWORD(lParam), (LONG)(short)HIWORD(lParam)};
+            ScreenToClient(hwnd, &point);
+            RECT client = {};
+            GetClientRect(hwnd, &client);
+            if (PtInRect(&client, point)) {
+                const int border = customFrameResizeBorder(hwnd);
+                if (!IsZoomed(hwnd) && point.y < border) {
+                    if (point.x < border * 2) return HTTOPLEFT;
+                    if (point.x >= client.right - border * 2) return HTTOPRIGHT;
+                    return HTTOP;
+                }
+                if (!IsRectEmpty(&maxButton) && PtInRect(&maxButton, point)) return HTMAXBUTTON;
+                return HTCLIENT;
+            }
+            // The caption no longer exists, so a "caption" answer from the default handler
+            // (it still assumes the standard layout) means client.
+            if (result == HTCAPTION || result == HTSYSMENU || result == HTMINBUTTON ||
+                result == HTMAXBUTTON || result == HTCLOSE || result == HTHELP) {
+                return HTCLIENT;
+            }
+            return result;
+        }
+        break;
+    case WM_NCMOUSEMOVE:
+        if (active) {
+            const bool overMax = wParam == HTMAXBUTTON;
+            customFrameSetHover(hwnd, overMax, !overMax);
+            if (overMax) {
+                TRACKMOUSEEVENT track = {sizeof(TRACKMOUSEEVENT), TME_LEAVE | TME_NONCLIENT, hwnd, 0};
+                TrackMouseEvent(&track);
+            }
+        }
+        break;
+    case WM_NCMOUSELEAVE:
+        customFrameSetHover(hwnd, false, true);
+        break;
+    case WM_MOUSEMOVE:
+        customFrameSetHover(hwnd, false, true);
+        break;
+    case WM_NCLBUTTONDOWN:
+    case WM_NCLBUTTONDBLCLK:
+        if (active && wParam == HTMAXBUTTON) {
+            // Ours: the default handler would draw a classic caption button here.
+            customFrameSetPressed(hwnd, true);
+            return 0;
+        }
+        break;
+    case WM_NCLBUTTONUP:
+        if (active && wParam == HTMAXBUTTON) {
+            customFrameSetPressed(hwnd, false);
+            if (pressed) {
+                PostMessageW(hwnd, WM_SYSCOMMAND, IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0);
+            }
+            return 0;
+        }
+        customFrameSetPressed(hwnd, false);
+        break;
+    case kMsgCustomFrameDrag:
+        if (active && !IsZoomed(hwnd)) {
+            ReleaseCapture();
+            SendMessageW(hwnd, WM_SYSCOMMAND, SC_MOVE | HTCAPTION, 0);
+        } else if (active) {
+            // Dragging a maximized window restores it under the pointer (standard behaviour).
+            ReleaseCapture();
+            POINT cursor = {};
+            GetCursorPos(&cursor);
+            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(cursor.x, cursor.y));
+        }
+        return 0;
+    case WM_SIZE:
+    case WM_STYLECHANGED: {
+        LRESULT result = CallWindowProcW(oldProc, hwnd, message, wParam, lParam);
+        customFrameNotify(hwnd);
+        return result;
+    }
+    case WM_NCDESTROY: {
+        jobject listener = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(gCustomFrameMutex);
+            auto it = gCustomFrames.find(hwnd);
+            if (it != gCustomFrames.end()) {
+                listener = it->second.listener;
+                gCustomFrames.erase(it);
+            }
+        }
+        SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)oldProc);
+        if (listener && gCustomFrameVm) {
+            JNIEnv *env = nullptr;
+            if (gCustomFrameVm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_OK && env) {
+                env->DeleteGlobalRef(listener);
+            }
+        }
+        return CallWindowProcW(oldProc, hwnd, message, wParam, lParam);
+    }
+    default:
+        break;
+    }
+    return CallWindowProcW(oldProc, hwnd, message, wParam, lParam);
+}
+
+// Makes AWT recompute its insets (it only does so on a real size change) so Compose fills the
+// new client area right away.
+void customFrameRefreshLayout(HWND hwnd) {
+    RECT rect = {};
+    GetWindowRect(hwnd, &rect);
+    const int width = rect.right - rect.left;
+    const int height = rect.bottom - rect.top;
+    const UINT flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED;
+    SetWindowPos(hwnd, nullptr, 0, 0, width, height - 1, flags);
+    SetWindowPos(hwnd, nullptr, 0, 0, width, height, flags);
+    RedrawWindow(hwnd, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
+
+bool installCustomFrame(JNIEnv *env, HWND hwnd, jobject listener) {
+    // Installed even while borderless fullscreen has the caption style off: the hooks stay
+    // inert until WS_CAPTION comes back.
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    {
+        std::lock_guard<std::mutex> lock(gCustomFrameMutex);
+        if (gCustomFrames.find(hwnd) != gCustomFrames.end()) return true;
+    }
+    if (!gCustomFrameVm) env->GetJavaVM(&gCustomFrameVm);
+    CustomFrameState state;
+    if (listener) {
+        jclass listenerClass = env->GetObjectClass(listener);
+        jmethodID method = listenerClass ? env->GetMethodID(listenerClass, "onWindowChromeState", "(I)V") : nullptr;
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (method) {
+            state.listener = env->NewGlobalRef(listener);
+            state.listenerMethod = method;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(gCustomFrameMutex);
+        gCustomFrames[hwnd] = state;
+    }
+    SetLastError(0);
+    LONG_PTR previous = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)customFrameWindowProc);
+    if (!previous || previous == (LONG_PTR)customFrameWindowProc) {
+        std::lock_guard<std::mutex> lock(gCustomFrameMutex);
+        auto it = gCustomFrames.find(hwnd);
+        if (it != gCustomFrames.end()) {
+            if (it->second.listener) env->DeleteGlobalRef(it->second.listener);
+            gCustomFrames.erase(it);
+        }
+        if (previous == (LONG_PTR)customFrameWindowProc) SetWindowLongPtrW(hwnd, GWLP_WNDPROC, previous);
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lock(gCustomFrameMutex);
+        gCustomFrames[hwnd].oldProc = (WNDPROC)previous;
+    }
+    // Keep the DWM shadow and (Windows 11) rounded corners with the caption gone.
+    MARGINS margins = {0, 0, 1, 0};
+    DwmExtendFrameIntoClientArea(hwnd, &margins);
+    customFrameRefreshLayout(hwnd);
+    customFrameNotify(hwnd);
+    return true;
+}
+
+// 0 = minimize, 1 = maximize/restore, 2 = close (posted: never blocks the caller).
+void customFrameSystemCommand(HWND hwnd, int command) {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    switch (command) {
+    case 0: PostMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0); break;
+    case 1: PostMessageW(hwnd, WM_SYSCOMMAND, IsZoomed(hwnd) ? SC_RESTORE : SC_MAXIMIZE, 0); break;
+    case 2: PostMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0); break;
+    default: break;
+    }
+}
+
 void setBorderlessFullscreen(HWND hwnd, bool fullscreen, int x, int y, int width, int height) {
     if (!hwnd || !IsWindow(hwnd)) return;
 
@@ -705,8 +1021,160 @@ std::vector<unsigned char> bgr0ToBmp(const unsigned char *pixels, int width, int
     return bmp;
 }
 
+// ---- Timeline preview diagnostics: %LOCALAPPDATA%\Morrow\logs\preview.log (kept small) ----
+inline std::string previewLogPath() {
+    const char *localAppData = std::getenv("LOCALAPPDATA");
+    if (!localAppData || !localAppData[0]) return std::string();
+    std::string root = std::string(localAppData) + "/Morrow";
+    CreateDirectoryA(root.c_str(), nullptr);
+    CreateDirectoryA((root + "/logs").c_str(), nullptr);
+    return root + "/logs/preview.log";
+}
+
+inline void previewLog(const std::string &message, bool fresh = false) {
+    static std::mutex logMutex;
+    try {
+        std::lock_guard<std::mutex> lock(logMutex);
+        const std::string path = previewLogPath();
+        if (path.empty()) return;
+        const char *mode = "ab";
+        if (fresh) {
+            WIN32_FILE_ATTRIBUTE_DATA info{};
+            if (GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &info) &&
+                (info.nFileSizeHigh != 0 || info.nFileSizeLow > 256 * 1024)) {
+                mode = "wb";
+            }
+        }
+        FILE *file = std::fopen(path.c_str(), mode);
+        if (!file) return;
+        SYSTEMTIME now{};
+        GetLocalTime(&now);
+        std::fprintf(file, "%04d-%02d-%02d %02d:%02d:%02d.%03d %s\r\n",
+            now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds,
+            message.c_str());
+        std::fclose(file);
+    } catch (...) {}
+}
+
+inline std::string previewUrlDecode(const std::string &text) {
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size(); i++) {
+        const char c = text[i];
+        if (c == '+') {
+            out.push_back(' ');
+        } else if (c == '%' && i + 2 < text.size() &&
+            std::isxdigit((unsigned char)text[i + 1]) && std::isxdigit((unsigned char)text[i + 2])) {
+            out.push_back((char)std::stoi(text.substr(i + 1, 2), nullptr, 16));
+            i += 2;
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+// Same scheme as LocalStreamProxy.encodeHeaders/decodeHeaders: base64 with -/_ and no padding.
+inline std::string previewHeaderDecode(const std::string &encoded) {
+    static const std::string table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    int bits = 0;
+    int bitCount = 0;
+    for (char c : encoded) {
+        if (c == '-') c = '+';
+        else if (c == '_') c = '/';
+        const size_t index = table.find(c);
+        if (index == std::string::npos) continue;
+        bits = ((bits << 6) | (int)index) & 0xFFFFFF;
+        bitCount += 6;
+        if (bitCount >= 8) {
+            bitCount -= 8;
+            out.push_back((char)((bits >> bitCount) & 0xFF));
+        }
+    }
+    return out;
+}
+
+inline std::string previewHeaderEncode(const std::string &raw) {
+    static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    std::string out;
+    int bits = 0;
+    int bitCount = 0;
+    for (unsigned char b : raw) {
+        bits = ((bits << 8) | b) & 0xFFFFFF;
+        bitCount += 8;
+        while (bitCount >= 6) {
+            bitCount -= 6;
+            out.push_back(table[(bits >> bitCount) & 0x3F]);
+        }
+    }
+    if (bitCount > 0) out.push_back(table[(bits << (6 - bitCount)) & 0x3F]);
+    return out;
+}
+
+struct PreviewSourceCandidate {
+    std::string url;
+    std::string label;  // for the log only (no URLs or tokens are written)
+};
+
+// The player's own source is often the local stream proxy with "X-Morrow-Video-Quality::max",
+// so the preview would decode the highest HLS rendition. Ask the proxy for the 360p one first
+// (still through the proxy, which also unwraps/decodes playlists), then fall back to the
+// exact URL the player uses.
+inline std::vector<PreviewSourceCandidate> previewCandidates(const std::string &sourceUrl) {
+    std::vector<PreviewSourceCandidate> candidates;
+    const bool proxied =
+        (sourceUrl.rfind("http://127.0.0.1:", 0) == 0 || sourceUrl.rfind("http://localhost:", 0) == 0) &&
+        sourceUrl.find("/stream?") != std::string::npos;
+    if (proxied) {
+        const size_t hStart = sourceUrl.find("&h=");
+        if (hStart != std::string::npos) {
+            const size_t valueStart = hStart + 3;
+            size_t valueEnd = sourceUrl.find('&', valueStart);
+            if (valueEnd == std::string::npos) valueEnd = sourceUrl.size();
+            const std::string raw = previewHeaderDecode(previewUrlDecode(sourceUrl.substr(valueStart, valueEnd - valueStart)));
+            std::string rebuilt;
+            bool hadQuality = false;
+            size_t position = 0;
+            while (position <= raw.size()) {
+                size_t next = raw.find(";;", position);
+                if (next == std::string::npos) next = raw.size();
+                std::string entry = raw.substr(position, next - position);
+                const size_t split = entry.find("::");
+                if (split != std::string::npos) {
+                    std::string key = entry.substr(0, split);
+                    std::string lower = key;
+                    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+                    if (lower == "x-morrow-video-quality") {
+                        entry = key + "::low";
+                        hadQuality = true;
+                    }
+                }
+                if (!entry.empty()) {
+                    if (!rebuilt.empty()) rebuilt += ";;";
+                    rebuilt += entry;
+                }
+                position = next + 2;
+            }
+            if (hadQuality) {
+                std::string lowUrl = sourceUrl.substr(0, valueStart) + previewHeaderEncode(rebuilt) + sourceUrl.substr(valueEnd);
+                if (lowUrl != sourceUrl) candidates.push_back({lowUrl, "proxy, 360p rendition"});
+            }
+        }
+        candidates.push_back({sourceUrl, "proxy, player's own URL"});
+    } else {
+        std::string host = sourceUrl;
+        const size_t scheme = host.find("://");
+        if (scheme != std::string::npos) host = host.substr(scheme + 3);
+        host = host.substr(0, host.find_first_of("/?#"));
+        candidates.push_back({sourceUrl, "direct, host " + host});
+    }
+    return candidates;
+}
+
 struct PreviewFrameShared {
     std::string sourceUrl;
+    std::vector<PreviewSourceCandidate> candidates;
     std::string headerFields;  // already escaped for http-header-fields
     std::function<void(double, const std::string &)> deliver;
 
@@ -717,7 +1185,14 @@ struct PreviewFrameShared {
     double requestSeconds = 0.0;
     mpv_handle *handle = nullptr;  // published only so stop() can wake it
     std::atomic_bool failed = false;
+    // After a failed load, hover requests are ignored until this time (steady clock, ms).
+    std::atomic<int64_t> retryAtMs = 0;
 };
+
+inline int64_t previewNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 class PreviewFrameWorker {
 public:
@@ -727,14 +1202,25 @@ public:
         shared->headerFields = std::move(headerFields);
         shared->deliver = std::move(deliver);
         const char *disabled = std::getenv("MORROW_DISABLE_TIMELINE_PREVIEW");
-        if (disabled && disabled[0] && disabled[0] != '0') shared->failed.store(true);
-        if (shared->sourceUrl.empty()) shared->failed.store(true);
+        if (disabled && disabled[0] && disabled[0] != '0') {
+            shared->failed.store(true);
+            previewLog("preview disabled by MORROW_DISABLE_TIMELINE_PREVIEW", true);
+        } else if (shared->sourceUrl.empty()) {
+            shared->failed.store(true);
+            previewLog("preview off: empty source URL", true);
+        } else {
+            shared->candidates = previewCandidates(shared->sourceUrl);
+            std::string message = "preview worker created; sources:";
+            for (const auto &candidate : shared->candidates) message += " [" + candidate.label + "]";
+            previewLog(message, true);
+        }
     }
 
     ~PreviewFrameWorker() { stop(); }
 
     void request(double seconds) {
         if (shared->failed.load() || !std::isfinite(seconds) || seconds < 0.0) return;
+        if (previewNowMs() < shared->retryAtMs.load()) return;  // cooling down after a failed load
         {
             std::lock_guard<std::mutex> lock(shared->mutex);
             if (shared->stop) return;
@@ -794,6 +1280,15 @@ private:
         return state.hasRequest;
     }
 
+    // Retry the same position at once (next source) unless the pointer already asked for another.
+    static void requeue(PreviewFrameShared &state, double seconds) {
+        std::lock_guard<std::mutex> lock(state.mutex);
+        if (!state.hasRequest) {
+            state.requestSeconds = seconds;
+            state.hasRequest = true;
+        }
+    }
+
     static void threadMain(std::shared_ptr<PreviewFrameShared> state) {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
         mpv_handle *handle = nullptr;
@@ -803,9 +1298,13 @@ private:
             MpvApi &api = mpvApi();
             if (!api.hasRenderApi()) {
                 state->failed.store(true);
+                previewLog("preview off: this libmpv has no render API");
             } else {
                 bool loaded = false;
                 int failures = 0;
+                size_t candidate = 0;
+                int failedRounds = 0;
+                int reloads = 0;
                 while (true) {
                     double seconds = 0.0;
                     {
@@ -817,7 +1316,7 @@ private:
                     }
                     if (!handle) {
                         handle = createHandle(api, *state);
-                        if (!handle) { state->failed.store(true); break; }
+                        if (!handle) { state->failed.store(true); previewLog("preview off: mpv_create/initialize failed"); break; }
                         {
                             std::lock_guard<std::mutex> lock(state->mutex);
                             state->handle = handle;
@@ -833,23 +1332,65 @@ private:
                         if (api.renderContextCreate(&context, handle, params) < 0 || !context) {
                             context = nullptr;
                             state->failed.store(true);
+                            previewLog("preview off: mpv_render_context_create (sw) failed");
                             break;
                         }
                         buffer = static_cast<unsigned char *>(_aligned_malloc(kBufferBytes, 64));
                         if (!buffer) { state->failed.store(true); break; }
                     }
-                    Capture result = capture(api, *state, handle, context, buffer, seconds, loaded);
+                    if (state->candidates.empty()) { state->failed.store(true); break; }
+                    if (candidate >= state->candidates.size()) candidate = 0;
+                    const PreviewSourceCandidate &source = state->candidates[candidate];
+                    std::string reason;
+                    const auto attemptStarted = std::chrono::steady_clock::now();
+                    Capture result = capture(api, *state, handle, context, buffer, seconds, loaded, source.url, reason);
                     if (result == Capture::Stopped) break;
-                    if (result == Capture::Ok) { loaded = true; failures = 0; }
+                    if (result == Capture::Ok) {
+                        if (!loaded) {
+                            const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - attemptStarted).count();
+                            previewLog("first frame from [" + source.label + "] in " + std::to_string((long long)took) + " ms");
+                        }
+                        loaded = true;
+                        failures = 0;
+                        failedRounds = 0;
+                    }
                     if (result == Capture::Failed) {
-                        // The very first load failing (unsupported source, host refused a
-                        // second connection) or three misses in a row: give up quietly.
-                        if (!loaded || ++failures >= 3) { state->failed.store(true); break; }
+                        if (!loaded) {
+                            // Load failed: try the next source straight away; once every source
+                            // failed, wait 20 s (hovering again then retries). Three rounds: off.
+                            previewLog("load failed [" + source.label + "]: " + reason);
+                            candidate++;
+                            if (candidate < state->candidates.size()) {
+                                requeue(*state, seconds);
+                                continue;
+                            }
+                            candidate = 0;
+                            if (++failedRounds >= 3) {
+                                previewLog("giving up on previews for this video (3 failed rounds)");
+                                state->failed.store(true);
+                                break;
+                            }
+                            state->retryAtMs.store(previewNowMs() + 20000);
+                            previewLog("will retry in 20 s");
+                        } else if (++failures >= 3) {
+                            // Three seeks in a row without a frame: reload the source after a pause.
+                            previewLog("3 seeks without a frame (" + reason + "); reloading");
+                            loaded = false;
+                            failures = 0;
+                            if (++reloads >= 3) {
+                                previewLog("giving up on previews for this video (3 reloads)");
+                                state->failed.store(true);
+                                break;
+                            }
+                            state->retryAtMs.store(previewNowMs() + 10000);
+                        }
                     }
                 }
             }
         } catch (...) {
             state->failed.store(true);
+            previewLog("preview worker stopped by an exception");
         }
         try {
             {
@@ -874,7 +1415,15 @@ private:
         auto opt = [&](const char *name, const char *value) { api.setOptionString(handle, name, value); };
         opt("config", "no");
         opt("terminal", "no");
-        opt("msg-level", "all=no");
+        // mpv's own warnings for the preview handle (why a load failed), next to preview.log.
+        const std::string logPath = previewLogPath();
+        if (!logPath.empty()) {
+            const std::string mpvLog = logPath.substr(0, logPath.size() - 4) + "-mpv.log";
+            opt("log-file", mpvLog.c_str());
+            opt("msg-level", "all=warn");
+        } else {
+            opt("msg-level", "all=no");
+        }
         opt("vo", "libmpv");
         opt("ao", "null");
         opt("aid", "no");
@@ -914,22 +1463,28 @@ private:
         mpv_render_context *context,
         unsigned char *buffer,
         double seconds,
-        bool loaded
+        bool loaded,
+        const std::string &url,
+        std::string &reason
     ) {
         char timeText[64];
         std::snprintf(timeText, sizeof(timeText), "%.3f", seconds);
         api.renderContextUpdate(context);  // clear any stale frame flag
         if (!loaded) {
             api.setPropertyString(handle, "start", timeText);
-            const char *command[] = {"loadfile", state.sourceUrl.c_str(), nullptr};
-            if (api.command(handle, command) < 0) return Capture::Failed;
+            const char *command[] = {"loadfile", url.c_str(), nullptr};
+            const int error = api.command(handle, command);
+            if (error < 0) { reason = "loadfile: " + api.errorText(error); return Capture::Failed; }
         } else {
             const char *command[] = {"seek", timeText, "absolute+keyframes", nullptr};
-            if (api.command(handle, command) < 0) return Capture::Failed;
+            const int error = api.command(handle, command);
+            if (error < 0) { reason = "seek: " + api.errorText(error); return Capture::Failed; }
         }
 
         const auto started = std::chrono::steady_clock::now();
-        const auto deadline = started + std::chrono::milliseconds(loaded ? 4000 : 10000);
+        // First load: up to 20 s (slow hosts, proxy playlist rewrite); later seeks: 4 s.
+        const int timeoutMs = loaded ? 4000 : 20000;
+        const auto deadline = started + std::chrono::milliseconds(timeoutMs);
         bool restarted = false;
         bool frameReady = false;
         auto restartedAt = started;
@@ -939,7 +1494,25 @@ private:
             while (event && event->event_id != MPV_EVENT_NONE) {
                 const int id = (int)event->event_id;
                 if (id == MPV_EVENT_SHUTDOWN) return Capture::Stopped;
-                if (id == kMpvEventEndFile) return Capture::Failed;
+                if (id == kMpvEventEndFile) {
+                    // mpv_event_end_file starts with { int reason; int error; }.
+                    int endReason = -1;
+                    int endError = 0;
+                    if (event->data) {
+                        const int *fields = static_cast<const int *>(event->data);
+                        endReason = fields[0];
+                        endError = fields[1];
+                    }
+                    // 2 = STOP / 5 = REDIRECT: the previous file being replaced by this
+                    // loadfile (or a playlist redirect), not a failure of this request.
+                    if (endReason == 2 || endReason == 5) {
+                        event = api.waitEvent(handle, 0);
+                        continue;
+                    }
+                    reason = "end-file reason " + std::to_string(endReason) +
+                        (endError < 0 ? " (" + api.errorText(endError) + ")" : std::string());
+                    return Capture::Failed;
+                }
                 if (id == kMpvEventPlaybackRestart) {
                     restarted = true;
                     restartedAt = std::chrono::steady_clock::now();
@@ -953,7 +1526,10 @@ private:
             // A seek still in flight is simply replaced by the newer one (only once loaded).
             if (loaded && newerRequest(state)) return Capture::Superseded;
         }
-        if (!restarted) return Capture::Failed;
+        if (!restarted) {
+            reason = "no frame within " + std::to_string(timeoutMs) + " ms";
+            return Capture::Failed;
+        }
 
         int64_t displayWidth = 0;
         int64_t displayHeight = 0;
@@ -976,7 +1552,7 @@ private:
             {kMpvRenderParamSwPointer, buffer},
             {0, nullptr},
         };
-        if (api.renderContextRender(context, params) < 0) return Capture::Failed;
+        if (api.renderContextRender(context, params) < 0) { reason = "render failed"; return Capture::Failed; }
 
         std::vector<unsigned char> bmp = bgr0ToBmp(buffer, kWidth, height, kStride);
         std::string dataUrl = "data:image/bmp;base64," + base64Encode(bmp.data(), bmp.size());
@@ -1384,6 +1960,14 @@ public:
         });
     }
 
+    // For the player's own window buttons: 8 = custom title bar active (no system caption,
+    // not fullscreen), 4 = maximized. 0 when the window still has its system caption.
+    int windowChromeFlags() {
+        HWND rootWindow = containerHwnd ? GetAncestor(containerHwnd, GA_ROOT) : nullptr;
+        if (!customFrameActive(rootWindow)) return 0;
+        return kCustomFrameActive | (IsZoomed(rootWindow) ? kCustomFrameMaximized : 0);
+    }
+
     void beginWindowDrag() {
         if (!containerHwnd) return;
         HWND rootWindow = GetAncestor(containerHwnd, GA_ROOT);
@@ -1506,8 +2090,28 @@ public:
     }
 
     long long bufferedPositionMs() {
+        // A local file (finished download, file:// or a plain path) or a stream mpv has
+        // cached to the end is fully available: report the whole timeline as loaded.
+        double duration = doubleProperty("duration", 0.0);
+        if (std::isfinite(duration) && duration > 0.0) {
+            if (sourceIsLocalFile()) return (long long)std::llround(duration * 1000.0);
+            double cacheTime = doubleProperty("demuxer-cache-time", 0.0);
+            if (std::isfinite(cacheTime) && cacheTime >= duration - 1.0) {
+                return (long long)std::llround(duration * 1000.0);
+            }
+        }
         double buffered = rawPositionSeconds() + cacheAheadSeconds();
         return (long long)std::llround(std::max(buffered, 0.0) * 1000.0);
+    }
+
+    bool sourceIsLocalFile() {
+        std::string path = stringProperty("path", "");
+        if (path.empty() || path == "-") return false;
+        std::string head = path.substr(0, 8);
+        std::transform(head.begin(), head.end(), head.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        if (head.rfind("file://", 0) == 0) return true;
+        // "C:\...", "\\server\share" or a relative path; anything with a scheme is a stream.
+        return path.find("://") == std::string::npos;
     }
 
     bool isLoading() {
@@ -2294,6 +2898,8 @@ private:
                << ",volumeLevel:" << volumeLevel
                << ",paused:" << (paused ? "true" : "false")
                << ",loading:" << (loading ? "true" : "false")
+               << ",bufferedPositionMs:" << bufferedPositionMs()
+               << ",windowChrome:" << windowChromeFlags()
                << ",audioTracks:" << cachedAudioTracksJson
                << ",subtitleTracks:" << cachedSubtitleTracksJson
                << "})";
@@ -2333,6 +2939,12 @@ private:
         }
         if (type == "dragWindow") {
             beginWindowDrag();
+            return;
+        }
+        // Window buttons drawn by the player's top bar (the app has no system caption).
+        if (type == "windowMinimize" || type == "windowToggleMaximize" || type == "windowClose") {
+            HWND rootWindow = containerHwnd ? GetAncestor(containerHwnd, GA_ROOT) : nullptr;
+            customFrameSystemCommand(rootWindow, type == "windowMinimize" ? 0 : type == "windowToggleMaximize" ? 1 : 2);
             return;
         }
         if (type == "previewFrame") {
@@ -3076,6 +3688,48 @@ Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_applyWindowChrome(
     if (hwnd && IsWindow(hwnd)) {
         SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, (LONG_PTR)GetStockObject(BLACK_BRUSH));
     }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_installCustomTitleBar(
+    JNIEnv *env,
+    jobject,
+    jlong windowHwnd,
+    jobject listener
+) {
+    try {
+        return installCustomFrame(env, (HWND)(intptr_t)windowHwnd, listener) ? JNI_TRUE : JNI_FALSE;
+    } catch (...) {
+        return JNI_FALSE;
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_setCustomTitleBarMaxButton(
+    JNIEnv *,
+    jobject,
+    jlong windowHwnd,
+    jint left,
+    jint top,
+    jint right,
+    jint bottom
+) {
+    HWND hwnd = (HWND)(intptr_t)windowHwnd;
+    std::lock_guard<std::mutex> lock(gCustomFrameMutex);
+    auto it = gCustomFrames.find(hwnd);
+    if (it == gCustomFrames.end()) return;
+    it->second.maxButton = RECT{left, top, right, bottom};
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_beginCustomTitleBarDrag(JNIEnv *, jobject, jlong windowHwnd) {
+    HWND hwnd = (HWND)(intptr_t)windowHwnd;
+    if (customFrameActive(hwnd)) PostMessageW(hwnd, kMsgCustomFrameDrag, 0, 0);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nuvio_app_features_player_desktop_NativePlayerBridge_windowSystemCommand(JNIEnv *, jobject, jlong windowHwnd, jint command) {
+    customFrameSystemCommand((HWND)(intptr_t)windowHwnd, command);
 }
 
 extern "C" JNIEXPORT void JNICALL

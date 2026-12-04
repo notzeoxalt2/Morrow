@@ -199,16 +199,14 @@ internal fun OpeningOverlay(
                                 },
                         )
                     } else {
-                        com.nuvio.app.core.ui.NetflixSpinner(size = 64.dp)
+                        NuvioLoadingIndicator(
+                            color = Color(0xFFE50914),
+                            modifier = Modifier.size(54.dp),
+                        )
                     }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     val showHorizontalProgress = progressActive && (logoUrl == null || logoLoadError)
-                    // Netflix: the red loading arc always spins under the title art.
-                    if (!progressActive && ((logoUrl != null && !logoLoadError) || !title.isNullOrBlank())) {
-                        Spacer(modifier = Modifier.height(18.dp))
-                        com.nuvio.app.core.ui.NetflixSpinner(size = 44.dp)
-                    }
                     Spacer(modifier = Modifier.height(16.dp))
                     Crossfade(
                         targetState = message?.takeIf { it.isNotBlank() },

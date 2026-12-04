@@ -135,9 +135,11 @@ object PlayerStreamsRepository {
         episode: Int? = null,
         title: String? = null,
         forceRefresh: Boolean = false,
+        preferredProviderId: String? = null,
     ) {
         fetchStreams(
             panelName = "episodeStreams",
+            preferredProviderId = preferredProviderId,
             type = type,
             videoId = videoId,
             season = season,
@@ -229,6 +231,7 @@ object PlayerStreamsRepository {
         setRequestKey: (String?) -> Unit,
         jobHolder: () -> Job?,
         setJob: (Job) -> Unit,
+        preferredProviderId: String? = null,
     ) {
         val pluginUiState = if (AppFeaturePolicy.pluginsEnabled) {
             PluginRepository.initialize()
@@ -358,7 +361,14 @@ object PlayerStreamsRepository {
         val pluginProviderGroups = pluginScrapers.toPluginProviderGroups(
             repositories = pluginUiState.repositories,
             groupByRepository = false,
-        )
+        ).let { groups ->
+            // Next episode: start the provider the current episode plays from first, so it gets
+            // a worker right away instead of queueing behind every other provider.
+            if (preferredProviderId.isNullOrBlank()) groups
+            else groups.sortedByDescending { group ->
+                group.addonId == preferredProviderId || group.scrapers.any { it.id == preferredProviderId }
+            }
+        }
 
         if (installedAddons.isEmpty() && pluginProviderGroups.isEmpty()) {
             stateFlow.value = StreamsUiState(

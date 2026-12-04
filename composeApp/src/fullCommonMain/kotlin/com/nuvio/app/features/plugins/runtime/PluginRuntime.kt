@@ -23,11 +23,15 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.async
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -99,7 +103,11 @@ internal object PluginRuntime {
             }
         }
 
-        return if (respectSearchPause) {
+        // The pause belongs to the Streams screen (set when the user leaves it). Background
+        // warm-ups have their own jobs and pool; gating them on it left every details-page
+        // prefetch stuck after the first stream search of a session.
+        val isBackground = currentCoroutineContext()[BackgroundPluginLookupKey] != null
+        return if (respectSearchPause && !isBackground) {
             runWhenSearchActive { run() }
         } else {
             run()
@@ -162,6 +170,10 @@ internal object PluginRuntime {
             ),
         ).toString()
 
+        val phaseStart = kotlin.time.TimeSource.Monotonic.markNow()
+        var readyMs = -1L
+        var loadedMs = -1L
+        var capturedMs = -1L
         val domBridge = DomBridge()
         val hostRegistry = HostApiRegistry().apply {
             addModule(
@@ -169,7 +181,12 @@ internal object PluginRuntime {
                     scraperId = scraperId,
                     scraperSettingsJson = settingsJson,
                     callArgsJson = callArgsJson,
-                    onResult = { if (!deferred.isCompleted) deferred.complete(it) },
+                    onResult = {
+                        if (!deferred.isCompleted) {
+                            capturedMs = phaseStart.elapsedNow().inWholeMilliseconds
+                            deferred.complete(it)
+                        }
+                    },
                 ),
             )
             addModule(FetchBridge())
@@ -181,13 +198,38 @@ internal object PluginRuntime {
 
         try {
             jsRuntime.use {
+                readyMs = phaseStart.elapsedNow().inWholeMilliseconds
                 hostRegistry.registerAll(this)
-                evaluate<Any?>(JsBindings.staticPolyfillCode)
-                evaluate<Any?>(wrapPluginModule(code))
-                evaluate<Any?>(JsBindings.staticCallCode)
+                // Parsing ~55 KB of polyfill plus the provider script on every run was most of a
+                // provider's time on phones; run cached bytecode instead (compiled once per code).
+                evaluateCached("polyfill", JsBindings.staticPolyfillCode)
+                evaluateCached(scraperId, wrapPluginModule(code))
+                loadedMs = phaseStart.elapsedNow().inWholeMilliseconds
+                // Providers often leave fetches or timers running after they hand back their
+                // streams; waiting for those kept results off screen for up to ~15 s. Return as
+                // soon as the result is captured and cancel whatever the script left running.
+                coroutineScope {
+                    val call = async {
+                        try {
+                            evaluateCached("call", JsBindings.staticCallCode)
+                        } catch (error: Throwable) {
+                            // Leftover work failing after the result is in must not lose it.
+                            if (!deferred.isCompleted) throw error
+                        }
+                    }
+                    select<Unit> {
+                        deferred.onAwait { }
+                        call.onAwait { }
+                    }
+                    if (deferred.isCompleted) call.cancel()
+                }
                 deferred.await()
             }
             val raw = deferred.await()
+            log.i {
+                "PluginTiming ${scraperId.substringAfterLast(':')}: engine=${readyMs}ms " +
+                    "loaded=${loadedMs}ms answered=${capturedMs}ms closed=${phaseStart.elapsedNow().inWholeMilliseconds}ms"
+            }
             return parseJsonResults(raw)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -196,6 +238,47 @@ internal object PluginRuntime {
             throw t
         } finally {
             domBridge.clear()
+        }
+    }
+
+    private val bytecodeCacheLock = kotlinx.coroutines.sync.Mutex()
+    private val bytecodeCache = HashMap<String, ByteArray>()
+    private val bytecodeFailures = HashSet<String>()
+
+    /**
+     * Runs [source] from cached QuickJS bytecode, compiling it on first use. Bytecode is
+     * self-contained, so one compile serves every later runtime. If compiling fails the source
+     * is evaluated as before. A run that has started is never repeated: errors propagate exactly
+     * as they would from source, and that code simply stops using bytecode afterwards.
+     */
+    private suspend fun com.dokar.quickjs.QuickJs.evaluateCached(name: String, source: String) {
+        val key = "$name:${source.length}:${source.hashCode()}"
+        val (cached, failedBefore) = bytecodeCacheLock.withLock { bytecodeCache[key] to (key in bytecodeFailures) }
+        val bytecode = when {
+            failedBefore -> null
+            cached != null -> cached
+            else -> runCatching { compile(source, "$name.js", false) }.getOrNull().also { compiled ->
+                bytecodeCacheLock.withLock {
+                    if (compiled == null) {
+                        bytecodeFailures += key
+                    } else {
+                        if (bytecodeCache.size > 256) bytecodeCache.clear()
+                        bytecodeCache[key] = compiled
+                    }
+                }
+            }
+        }
+        if (bytecode == null) {
+            evaluate<Any?>(source)
+            return
+        }
+        try {
+            evaluate<Any?>(bytecode)
+        } catch (error: Throwable) {
+            if (error !is CancellationException && currentCoroutineContext().isActive) {
+                bytecodeCacheLock.withLock { bytecodeCache.remove(key); bytecodeFailures += key }
+            }
+            throw error
         }
     }
 

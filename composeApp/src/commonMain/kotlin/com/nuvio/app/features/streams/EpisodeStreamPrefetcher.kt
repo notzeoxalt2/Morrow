@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -224,6 +225,8 @@ object EpisodeStreamPrefetcher {
                     .filter { !it.isCompleted && it.videoId.isNotBlank() }
                     .maxByOrNull { it.lastUpdatedEpochMs }
             } ?: return@launch
+            // The title the user actually opened wins over the guess from watch history.
+            if (playTargetJob?.isActive == true) return@launch
             prefetchPlayTarget(
                 type = entry.contentType.ifBlank { entry.parentMetaType },
                 videoId = entry.videoId,
@@ -390,7 +393,10 @@ object EpisodeStreamPrefetcher {
         parentMetaId: String?,
         sourceScope: String,
         fallbackTitle: String?,
-    ) {
+    ): Unit = supervisorScope {
+        // Provider runs are children of this call: cancelling a warm-up (the user tapped Play,
+        // or opened another title) stops them instead of leaving them to compete with the
+        // real stream request.
         val resolvedParentId = parentMetaId?.takeIf { it.isNotBlank() }
             ?: contentParentId(videoId).takeIf { it.isNotBlank() }
             ?: videoId
@@ -402,6 +408,25 @@ object EpisodeStreamPrefetcher {
         val metaYear = meta?.releaseInfo?.take(4)
 
         val collectedGroups = mutableListOf<AddonStreamGroup>()
+        // Each provider's streams go into the session cache as soon as they arrive, so tapping
+        // Play mid-warm-up shows them instantly and only the providers still searching run again.
+        fun publish(group: AddonStreamGroup) {
+            synchronized(collectedGroups) {
+                collectedGroups.add(group)
+                if (currentSourceScope() == sourceScope) {
+                    StreamSessionCache.put(
+                        type = type,
+                        videoId = videoId,
+                        season = season,
+                        episode = episode,
+                        parentMetaId = parentMetaId,
+                        groups = listOf(group),
+                        isComplete = false,
+                        sourceScope = sourceScope,
+                    )
+                }
+            }
+        }
 
         val isAnime = isAnimeContent(type, videoId, resolvedParentId, meta)
         val existingAnimeProviderId = animeProviderLookupId(meta, fallbackMediaLookupId)
@@ -438,7 +463,7 @@ object EpisodeStreamPrefetcher {
         }
 
         val addonJobs = streamAddons.map { addon ->
-            scope.launch {
+            launch {
                 runCatching {
                     withTimeoutOrNull(10_000L) {
                         val parsed = addon.fetchStreams(forceRefresh = false).getOrThrow()
@@ -451,8 +476,7 @@ object EpisodeStreamPrefetcher {
                                 ) else stream.matchesRequestedEpisode(season, episode)
                             }
                         if (parsed.isNotEmpty()) {
-                            synchronized(collectedGroups) {
-                                collectedGroups.add(
+                            publish(
                                     AddonStreamGroup(
                                         addonName = addon.addonName,
                                         addonId = addon.addonId,
@@ -460,8 +484,7 @@ object EpisodeStreamPrefetcher {
                                         streams = parsed,
                                         isLoading = false,
                                     )
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -531,7 +554,7 @@ object EpisodeStreamPrefetcher {
             val semaphore = Semaphore(BACKGROUND_PREFETCH_CONCURRENCY)
             providerGroups.flatMap { pGroup ->
                 pGroup.scrapers.map { scraper ->
-                    scope.launch {
+                    launch {
                         runCatching {
                             val needsEntry = isAnime && (season ?: 0) > 1 && scraper.usesAniListEntryEpisodeNumbering()
                             val providerAnimeEntry = if (needsEntry) initialAnimeEntry ?: animeEntryDeferred?.await() else null
@@ -612,8 +635,7 @@ object EpisodeStreamPrefetcher {
                                                 addonId = pGroup.addonId,
                                             )
                                         }
-                                        synchronized(collectedGroups) {
-                                            collectedGroups.add(
+                                        publish(
                                                 AddonStreamGroup(
                                                     addonName = pGroup.addonName,
                                                     addonId = pGroup.addonId,
@@ -621,8 +643,7 @@ object EpisodeStreamPrefetcher {
                                                     streams = items,
                                                     isLoading = false,
                                                 )
-                                            )
-                                        }
+                                        )
                                     }
                                 }
                             }

@@ -31,6 +31,7 @@ import com.nuvio.app.features.player.desktop.DesktopWindowGeometry
 import com.nuvio.app.features.player.desktop.DesktopWindowModeStorage
 import com.nuvio.app.features.player.desktop.NativePlayerBridge
 import com.nuvio.app.features.player.desktop.applyNativeDesktopWindowChrome
+import com.nuvio.app.features.player.desktop.DesktopWindowTitleBarHost
 import com.nuvio.app.features.player.desktop.configureMacosWindowBeforePeer
 import com.nuvio.app.features.player.desktop.installDesktopAppFullscreenShortcuts
 import com.nuvio.app.features.player.desktop.preloadNativePlayerBridgeAsync
@@ -218,7 +219,10 @@ fun main(args: Array<String>) {
             }
 
             if (smokePlayerUrl == null) {
-                App(bypassAppGate = false)
+                // Windows: app-drawn caption buttons + drag strip instead of the system caption.
+                DesktopWindowTitleBarHost(window) {
+                    App(bypassAppGate = false)
+                }
             } else {
                 NuvioTheme {
                     if (smokePlayerControls) {

@@ -70,15 +70,6 @@
     <section class="opening-overlay" id="openingOverlay" aria-label="Opening player" aria-hidden="true">
       <img class="opening-artwork" id="openingArtwork" alt="">
       <div class="opening-scrim"></div>
-      <div class="opening-topbar">
-        <button class="opening-back" id="openingTopBackButton" data-command="back" aria-label="Back">
-          <svg><use href="#icon-back"></use></svg>
-        </button>
-        <div class="opening-heading">
-          <span class="opening-heading-title" id="openingHeadingTitle"></span>
-          <span class="opening-heading-episode" id="openingHeadingEpisode"></span>
-        </div>
-      </div>
       <nav class="opening-actions" aria-label="Player actions">
         <button class="opening-button" id="openingFullscreenButton" data-command="toggleFullscreen" aria-label="Enter fullscreen">
           <svg><use id="openingFullscreenIcon" href="#icon-fullscreen"></use></svg>
@@ -114,6 +105,14 @@
           <button class="header-button" id="pipButton" data-command="pictureInPicture" aria-label=""><svg><use href="#icon-pip"></use></svg></button>
         </nav>
       </header>
+      <nav class="window-controls" id="windowControls" aria-label="Window" hidden>
+        <button class="window-control" id="windowMinimizeButton" type="button" aria-label="Minimize"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10"/></svg></button>
+        <button class="window-control" id="windowMaximizeButton" type="button" aria-label="Maximize">
+          <svg class="glyph-maximize" viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9" rx="1.5"/></svg>
+          <svg class="glyph-restore" viewBox="0 0 10 10" aria-hidden="true"><rect x=".5" y="2.5" width="7" height="7" rx="1.5"/><path d="M2.5.5h7v7"/></svg>
+        </button>
+        <button class="window-control window-close" id="windowCloseButton" type="button" aria-label="Close"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0 0 10"/></svg></button>
+      </nav>
 
       <section class="parental-guide" id="parentalGuide" aria-label="Parental guide" aria-hidden="true">
         <div class="parental-guide-line" id="parentalGuideLine"></div>
