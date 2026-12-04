@@ -693,6 +693,11 @@ object AnimeMetadataService {
                 ?.let { getMappingsForLookupId(it)?.mappings?.anilist_id }
             ?: meta?.id?.takeIf(String::isNotBlank)
                 ?.let { getMappingsForLookupId(it)?.mappings?.anilist_id }
+            // Catalog titles carry TMDB/IMDb ids: map them through AniZip too, so a rate-limited
+            // AniList search (429) no longer leaves every anime provider without a context.
+            ?: sequenceOf(lookupId, meta?.id)
+                .filterNotNull()
+                .firstNotNullOfOrNull { getMappingsForMediaId(it, meta?.type)?.mappings?.anilist_id }
         if (mapped != null && !isImplausibleEntryForLongRunner(meta, mapped)) return mapped
         // No mapping, or the mapping pointed at a short spin-off of a long-running show
         // (One Piece -> "Koisuru ONE PIECE"): search and take the base TV entry instead.
@@ -899,6 +904,39 @@ object AnimeMetadataService {
             .matchEntire(value.trim())?.groupValues?.get(1)?.toIntOrNull()
 
     private val lookupMappingCache = mutableMapOf<String, AniZipResponse>()
+
+    /**
+     * AniZip mapping for a TMDB ("tmdb:123", "123") or IMDb ("tt123") id. TMDB reuses numbers across
+     * movies and shows, so the entry's type must agree with [mediaType] ("movie" vs anything else).
+     */
+    suspend fun getMappingsForMediaId(mediaId: String, mediaType: String?): AniZipResponse? {
+        val raw = mediaId.trim().substringBefore(':', mediaId.trim()).let { head ->
+            if (head.equals("tmdb", true)) mediaId.trim().split(':').getOrNull(1).orEmpty() else head
+        }
+        val query = when {
+            Regex("^tt\\d{5,}$", RegexOption.IGNORE_CASE).matches(raw) -> "imdb_id=" + raw.lowercase()
+            Regex("^\\d+$").matches(raw) -> "themoviedb_id=$raw"
+            else -> return null
+        }
+        val isMovie = mediaType.equals("movie", ignoreCase = true)
+        val key = "media:$query:${if (isMovie) "movie" else "tv"}"
+        cacheMutex.withLock { lookupMappingCache[key] }?.let { return it }
+        return try {
+            val body = withTimeoutOrNull(3000L) { httpGetText("$ANIZIP_URL?$query") } ?: return null
+            val mapped = json.decodeFromString<AniZipResponse>(body)
+            val m = mapped.mappings ?: return null
+            if (m.anilist_id == null) return null
+            val entryIsMovie = m.type.equals("MOVIE", ignoreCase = true)
+            if (query.startsWith("themoviedb_id") && (m.themoviedb_id != raw || entryIsMovie != isMovie)) return null
+            cacheMutex.withLock { lookupMappingCache[key] = mapped }
+            mapped
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            log.w(error) { "Anime media-id mapping failed for $query" }
+            null
+        }
+    }
 
     suspend fun getMappingsForLookupId(lookupId: String): AniZipResponse? {
         val match = Regex("^(anilist|mal|kitsu):(\\d+)(?:[:/].*)?$", RegexOption.IGNORE_CASE)
