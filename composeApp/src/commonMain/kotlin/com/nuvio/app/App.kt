@@ -29,7 +29,7 @@ fun disposeRoute(route: AppRoute) {
 
 internal fun imageMemoryCacheLimitBytes(isDesktop: Boolean, isLowEndDevice: Boolean): Long? = when {
     isLowEndDevice -> 64L * 1024 * 1024
-    isDesktop -> 256L * 1024 * 1024
+    isDesktop -> 160L * 1024 * 1024
     else -> null
 }
 

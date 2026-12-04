@@ -2692,8 +2692,10 @@ private:
             // Bigger network reads + read-ahead keep high-bitrate 4K remux streams fed.
             setMpvOptionStringLocked("stream-buffer-size", "4MiB");
             setMpvOptionStringLocked("demuxer-readahead-secs", "30");
-            setMpvOptionStringLocked("demuxer-max-bytes", "512MiB");
-            setMpvOptionStringLocked("demuxer-max-back-bytes", "256MiB");
+            // Up to 768 MB of video sat in RAM while playing. 192 MB ahead still holds the 30 s
+            // read-ahead of a 4K remux (~50 Mbps); 64 MB behind covers a quick jump back.
+            setMpvOptionStringLocked("demuxer-max-bytes", "192MiB");
+            setMpvOptionStringLocked("demuxer-max-back-bytes", "64MiB");
             setMpvOptionStringLocked("demuxer-seekable-cache", "yes");
             setMpvOptionStringLocked("cache-secs", "36000");
             // Per-seek flags (exact / keyframes) decide precision; "no" conflicted with +exact.

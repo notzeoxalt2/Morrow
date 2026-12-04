@@ -23,9 +23,9 @@ class TmdbImageUrlsTest {
     }
 
     @Test
-    fun `metahub medium backgrounds are upgraded to original`() {
+    fun `metahub backgrounds are upgraded to the same textless image in 4K`() {
         assertEquals(
-            "https://images.metahub.space/background/original/tt0111161/img",
+            "https://images.metahub.space/background/large/tt0111161/img",
             originalTmdbImageUrl("https://images.metahub.space/background/medium/tt0111161/img"),
         )
     }

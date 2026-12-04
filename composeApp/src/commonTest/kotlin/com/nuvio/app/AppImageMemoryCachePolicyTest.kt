@@ -7,7 +7,7 @@ import kotlin.test.assertNull
 class AppImageMemoryCachePolicyTest {
     @Test
     fun desktopDecodedImageCacheHasAFixedCeiling() {
-        assertEquals(256L * 1024 * 1024, imageMemoryCacheLimitBytes(isDesktop = true, isLowEndDevice = false))
+        assertEquals(160L * 1024 * 1024, imageMemoryCacheLimitBytes(isDesktop = true, isLowEndDevice = false))
     }
 
     @Test
