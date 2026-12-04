@@ -307,6 +307,8 @@ enum class StreamsEmptyStateReason {
 
 data class StreamsUiState(
     val requestToken: String? = null,
+    /** Animation title that isn't anime: the Cartoons filter is offered only then. */
+    val isCartoonTitle: Boolean = false,
     val autoPlayDecided: Boolean = false,
     val groups: List<AddonStreamGroup> = emptyList(),
     val activeAddonIds: Set<String> = emptySet(),

@@ -897,6 +897,7 @@ internal fun ProviderFilterRow(
     onFilterSelected: (String?) -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
+    showCartoons: Boolean = StreamsRepository.uiState.value.isCartoonTitle,
 ) {
     // Keep completed zero-result sources visible so users can tell they were checked.
     val addonGroups = groups.providerSections().sortedForProviderView(selectedFilter)
@@ -925,7 +926,8 @@ internal fun ProviderFilterRow(
         listOf("movies-series" to "Movies / Series", "anime" to "Anime", "cartoons" to "Cartoons").forEach { (category, label) ->
             val count = addonGroups.filter { it.matchesSourceCategory(category) }.sumOf { it.streams.size }
             // Cartoons only appears once a cartoon-tagged provider has found something.
-            if (category == "cartoons" && count == 0 && selectedFilter != "category:cartoons") return@forEach
+            // Cartoons only for Animation titles (most movie providers are also cartoon-tagged).
+            if (category == "cartoons" && selectedFilter != "category:cartoons" && (!showCartoons || count == 0)) return@forEach
             FilterChip(
                 label = if (count > 0) "$label \u00B7 $count" else label,
                 isSelected = selectedFilter == "category:$category",

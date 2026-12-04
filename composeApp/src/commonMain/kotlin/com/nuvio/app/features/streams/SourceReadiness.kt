@@ -174,6 +174,7 @@ internal fun StreamHealth.tint(): Color? = when (this) {
 
 @Composable
 internal fun SourceReadinessBadge(stream: StreamItem, status: SourceReadiness = rememberSourceReadiness(stream)) {
+    // These hosts ignore byte ranges: the link plays from the start; far jumps switch to another copy.
     val noSeek = if (stream.isKnownUnseekable()) " · No seek" else ""
     Text(status.label + noSeek, fontSize = 11.sp, color = when (status) {
         SourceReadiness.VERIFIED -> Color(0xFF46D369)

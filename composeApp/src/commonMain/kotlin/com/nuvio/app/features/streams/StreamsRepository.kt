@@ -490,6 +490,7 @@ object StreamsRepository {
             deferredProviderIds = deferredAtStart,
             providerSections = providerSectionById,
             selectedFilter = if (isAnime) "category:anime" else null,
+            isCartoonTitle = !isAnime && meta?.genres.isAnimationGenre(),
             groups = populatedInitialGroups,
             activeAddonIds = populatedInitialGroups.map { it.addonId }.toSet(),
             isAnyLoading = isInitiallyLoading,

@@ -363,6 +363,29 @@ internal object SeekAheadCache {
     private fun upstreamHeaders(headers: Map<String, String>): Map<String, String> =
         headers.filterKeys { it.lowercase() !in IGNORED_HEADERS && it.isNotBlank() }
 
+    private const val HEAD_PATCH_BYTES = 256 * 1024
+
+    /**
+     * In a Matroska file (EBML magic 1A45DFA3), rewrite SeekHead entries that point at Cues
+     * (SeekID 53AB, size 84, value 1C53BB6B) to an unknown ID so the player doesn't seek there.
+     */
+    internal fun hideMatroskaCuesPointer(bytes: ByteArray) {
+        if (bytes.size < 4 || bytes[0] != 0x1A.toByte() || bytes[1] != 0x45.toByte() ||
+            bytes[2] != 0xDF.toByte() || bytes[3] != 0xA3.toByte()) return
+        val pattern = byteArrayOf(0x53, 0xAB.toByte(), 0x84.toByte(), 0x1C, 0x53, 0xBB.toByte(), 0x6B)
+        var i = 0
+        while (i <= bytes.size - pattern.size) {
+            var match = true
+            for (j in pattern.indices) if (bytes[i + j] != pattern[j]) { match = false; break }
+            if (match) {
+                bytes[i + 6] = 0x00 // 1C53BB00: not a Matroska element ID, so the entry is ignored
+                i += pattern.size
+            } else {
+                i++
+            }
+        }
+    }
+
     private fun download(e: Entry, headers: Map<String, String>, client: OkHttpClient) {
         var resp: Response? = e.response
         try {
@@ -404,6 +427,20 @@ internal object SeekAheadCache {
             FileOutputStream(e.file).use { fos ->
                 body.byteStream().use { input ->
                     val buf = ByteArray(DOWNLOAD_BUFFER)
+                    // Matroska: ExoPlayer jumps to the Cues (seek index) before playing. On these
+                    // hosts the Cues sit at the end of a multi-GB file that can only be read in
+                    // order, so playback would never start. Hide the Cues pointer in the SeekHead
+                    // so ExoPlayer plays from the start (seeking then falls back to another copy).
+                    val head = java.io.ByteArrayOutputStream()
+                    var headDone = false
+                    fun flushHead() {
+                        val bytes = head.toByteArray()
+                        hideMatroskaCuesPointer(bytes)
+                        fos.write(bytes)
+                        e.downloaded += bytes.size
+                        e.signalAll()
+                        headDone = true
+                    }
                     while (!e.cancelled) {
                         val room = e.capBytes - e.downloaded
                         if (room <= 0) {
@@ -414,6 +451,11 @@ internal object SeekAheadCache {
                         val n = input.read(buf, 0, minOf(buf.size.toLong(), room).toInt())
                         if (n < 0) break
                         if (n == 0) continue
+                        if (!headDone) {
+                            head.write(buf, 0, n)
+                            if (head.size() >= HEAD_PATCH_BYTES) flushHead()
+                            continue
+                        }
                         fos.write(buf, 0, n)
                         e.downloaded += n
                         e.signalAll()
@@ -423,6 +465,7 @@ internal object SeekAheadCache {
                             break
                         }
                     }
+                    if (!headDone && head.size() > 0) flushHead()
                 }
             }
         } catch (t: Throwable) {
