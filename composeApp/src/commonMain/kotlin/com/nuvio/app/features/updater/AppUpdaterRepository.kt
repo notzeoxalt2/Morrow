@@ -4,6 +4,7 @@ import com.nuvio.app.features.addons.httpRequestRaw
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.SerialName
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import nuvio.composeapp.generated.resources.Res
@@ -95,16 +96,74 @@ internal object AppUpdaterRepository {
             currentCoroutineContext().ensureActive()
         }
         if (response.status == 404) throw NoChannelReleaseException()
+        var responseBody = response.body
         if (response.status !in 200..299) {
-            error(getString(Res.string.updates_github_api_error, response.status))
+            // The API allows 60 anonymous calls an hour per connection (shared by everyone on the
+            // same network): past that it answers 403/429. The release pages on github.com have no
+            // such limit, so read the latest release from there instead.
+            responseBody = latestReleaseFromWebsite(source.owner, source.repo, source.userAgent)
+                ?: error(getString(Res.string.updates_github_api_error, response.status))
         }
         selectUpdate(
-            responseBody = response.body,
+            responseBody = responseBody,
             channel = channel,
             supportedAbis = AppUpdaterPlatform.getSupportedAbis(),
             selector = AppUpdaterPlatform.assetSelector,
         )
             ?: throw NoChannelReleaseException()
+    }
+
+    /** Latest release as API-shaped JSON, read from the github.com pages (no rate limit). */
+    private suspend fun latestReleaseFromWebsite(owner: String, repo: String, userAgent: String): String? =
+        runCatching {
+            val headers = mapOf("User-Agent" to userAgent, "Accept" to "text/html")
+            val latest = httpRequestRaw(
+                method = "GET",
+                url = "https://github.com/$owner/$repo/releases/latest",
+                headers = headers,
+                body = "",
+            )
+            val tag = latest.url.substringAfter("/releases/tag/", "").substringBefore('?').substringBefore('#')
+                .takeIf { it.isNotBlank() } ?: return@runCatching null
+            currentCoroutineContext().ensureActive()
+            val assetsPage = httpRequestRaw(
+                method = "GET",
+                url = "https://github.com/$owner/$repo/releases/expanded_assets/$tag",
+                headers = headers,
+                body = "",
+            )
+            if (assetsPage.status !in 200..299) return@runCatching null
+            val assets = releaseAssetsFromWebsite(assetsPage.body, owner, repo, tag)
+            if (assets.isEmpty()) return@runCatching null
+            json.encodeToString(
+                ListSerializer(GitHubReleaseDto.serializer()),
+                listOf(
+                    GitHubReleaseDto(
+                        tagName = tag,
+                        name = tag,
+                        htmlUrl = "https://github.com/$owner/$repo/releases/tag/$tag",
+                        assets = assets,
+                    ),
+                ),
+            )
+        }.getOrNull()
+
+    internal fun releaseAssetsFromWebsite(html: String, owner: String, repo: String, tag: String): List<GitHubAssetDto> {
+        val prefix = "/$owner/$repo/releases/download/$tag/"
+        return Regex("""href="(${Regex.escape(prefix)}[^"]+)"""").findAll(html)
+            .map { it.groupValues[1] }
+            .distinct()
+            .map { path ->
+                val name = path.removePrefix(prefix)
+                GitHubAssetDto(
+                    name = name,
+                    browserDownloadUrl = "https://github.com$path",
+                    contentType = if (name.endsWith(".apk", ignoreCase = true)) {
+                        "application/vnd.android.package-archive"
+                    } else null,
+                )
+            }
+            .toList()
     }
 
     internal fun releasePath(channel: UpdateChannel): String = when {
