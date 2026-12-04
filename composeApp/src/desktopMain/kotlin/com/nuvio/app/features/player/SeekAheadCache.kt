@@ -226,18 +226,11 @@ internal object SeekAheadCache {
             // Matroska players read tags/chapters/index from the END of the file while opening.
             // Without range support that part arrives only after the whole download (hours for a
             // 20 GB file), so the player sat on "Buffering…". Answer those tail lookups at once
-            // with 416: the demuxer treats it as "element unavailable" and starts playing.
-            if (parsed != null && !e.finished && total - start <= TAIL_PROBE_BYTES &&
+            // with a normal 206 header and no body: the demuxer sees a short read, skips the
+            // element and starts playing. (A 416 made ffmpeg's http layer think the size was 0.)
+            val tailProbe = parsed != null && !e.finished && total - start <= TAIL_PROBE_BYTES &&
                 start > e.downloaded + TAIL_PROBE_BYTES && isMatroska(e)
-            ) {
-                log.i { "Seek cache: tail lookup at ${start}/${total} not downloaded yet; answering 416" }
-                out.write(
-                    ("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */$total\r\n" +
-                        "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray(StandardCharsets.UTF_8),
-                )
-                out.flush()
-                return true
-            }
+            if (tailProbe) log.i { "Seek cache: tail lookup at ${start}/${total} not downloaded yet; answering empty" }
             val end = parsed?.second ?: (total - 1)
             val length = if (total == 0L) 0L else end - start + 1
             val sb = StringBuilder()
@@ -252,7 +245,7 @@ internal object SeekAheadCache {
             out.write(sb.toString().toByteArray(StandardCharsets.UTF_8))
             out.flush()
             headersSent = true
-            if (isHead || length <= 0) return true
+            if (isHead || length <= 0 || tailProbe) return true
             streamFromFile(e, out, start, end)
             return true
         } catch (t: Throwable) {
