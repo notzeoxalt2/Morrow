@@ -14,6 +14,7 @@ import com.nuvio.app.features.anime.AnimeMetadataService
 import com.nuvio.app.features.profiles.ProfileRepository
 import com.nuvio.app.features.plugins.PluginRepository
 import com.nuvio.app.features.plugins.MAX_CONCURRENT_PLUGIN_STREAM_LOOKUPS
+import com.nuvio.app.features.plugins.BackgroundPluginLookup
 import com.nuvio.app.features.plugins.animeRequestType
 import com.nuvio.app.features.plugins.episodeArgument
 import com.nuvio.app.features.plugins.requiresVerifiedAbsoluteAnimeEpisode
@@ -177,7 +178,8 @@ object StreamSessionCache {
  */
 object EpisodeStreamPrefetcher {
     private val log = Logger.withTag("EpisodePrefetcher")
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Every lookup started here is a warm-up: it uses the background pool, never the user's slots.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + BackgroundPluginLookup)
     private var prefetchJob: Job? = null
 
     private fun currentSourceScope(): String = streamSourceCacheScope(

@@ -161,8 +161,10 @@ internal actual object DownloadsPlatformDownloader {
             .timeout(Duration.ofSeconds(60))
             .GET()
         request.sourceHeaders.forEach { (key, value) ->
-            if (key.isNotBlank() && value.isNotBlank()) {
-                builder.header(key, value)
+            // java.net.http refuses to set hop-by-hop headers such as Connection and fails
+            // the whole download; Range is set below for resumes.
+            if (key.isNotBlank() && value.isNotBlank() && key.trim().lowercase() !in skippedDownloadHeaders) {
+                runCatching { builder.header(key.trim(), value) }
             }
         }
         if (rangeStart != null && rangeStart > 0L) {
@@ -171,6 +173,11 @@ internal actual object DownloadsPlatformDownloader {
         return desktopDownloadHttpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream())
     }
 }
+
+private val skippedDownloadHeaders = setOf(
+    "connection", "content-length", "expect", "host", "upgrade", "keep-alive",
+    "transfer-encoding", "te", "trailer", "proxy-connection", "range",
+)
 
 private fun openDirectoryWithPlatformCommand(directory: File): Boolean {
     val osName = System.getProperty("os.name").orEmpty().lowercase()

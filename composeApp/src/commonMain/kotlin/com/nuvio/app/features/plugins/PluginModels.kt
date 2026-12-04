@@ -1,15 +1,18 @@
 package com.nuvio.app.features.plugins
 
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 // Providers change often; check GitHub for newer versions at least every hour.
 internal const val PLUGIN_REPOSITORY_REFRESH_INTERVAL_MS = 60 * 60 * 1_000L
-// 30 s: slow but working providers were cut off at 15 s when many run at once.
-internal const val PLUGIN_DEFAULT_EXECUTION_TIMEOUT_MS = 30_000L
-internal const val PLUGIN_EXTENDED_EXECUTION_TIMEOUT_MS = 45_000L
+// 60 s: a working provider is never cut off just for being slow; its streams still show the
+// moment it answers, so nothing else waits on it.
+internal const val PLUGIN_DEFAULT_EXECUTION_TIMEOUT_MS = 60_000L
+internal const val PLUGIN_EXTENDED_EXECUTION_TIMEOUT_MS = 75_000L
 /** JustAnime has a slow server index; MeguAnimes performs a wider server fan-out. */
-internal const val PLUGIN_SLOW_CATALOG_EXECUTION_TIMEOUT_MS = 30_000L
+internal const val PLUGIN_SLOW_CATALOG_EXECUTION_TIMEOUT_MS = 60_000L
 /**
  * Bound simultaneous JS runtimes and provider requests to avoid UI and network overload.
  * Phones and TVs keep 12; desktop raises it at startup (see desktop `Main.kt`) because
@@ -21,6 +24,16 @@ internal object PluginConcurrency {
     var limit: Int = 12
 }
 internal val MAX_CONCURRENT_PLUGIN_STREAM_LOOKUPS: Int get() = PluginConcurrency.limit
+
+/**
+ * Marks provider lookups nobody is looking at yet (next-episode preload, Continue Watching and
+ * details-page warm-ups). They run in a small pool of their own, so they can never hold the slots
+ * of the source list the user just opened (that made AnimeSalt sit on "Fetching…" for ~50 s
+ * while the preload of the same episode held every slot).
+ */
+internal object BackgroundPluginLookup : AbstractCoroutineContextElement(BackgroundPluginLookupKey)
+internal object BackgroundPluginLookupKey : CoroutineContext.Key<BackgroundPluginLookup>
+internal const val MAX_BACKGROUND_PLUGIN_LOOKUPS = 4
 internal const val PLUGIN_VERIFIED_ANIME_MAPPING_REQUIRED =
     "Skipped to avoid the wrong episode: this provider needs a verified absolute episode mapping."
 internal const val PLUGIN_ANIME_EPISODE_FORMAT_UNVERIFIED =

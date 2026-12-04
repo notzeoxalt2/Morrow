@@ -5,6 +5,8 @@ import com.nuvio.app.features.plugins.PluginRuntimeResult
 import com.nuvio.app.features.plugins.PluginStorage
 import com.nuvio.app.features.plugins.PLUGIN_DEFAULT_EXECUTION_TIMEOUT_MS
 import com.nuvio.app.features.plugins.MAX_CONCURRENT_PLUGIN_STREAM_LOOKUPS
+import com.nuvio.app.features.plugins.MAX_BACKGROUND_PLUGIN_LOOKUPS
+import com.nuvio.app.features.plugins.BackgroundPluginLookupKey
 import com.nuvio.app.features.plugins.pluginExecutionTimeoutMs
 import com.nuvio.app.features.streams.normalizeStreamUrl
 import com.nuvio.app.features.plugins.runtime.crypto.CryptoBridge
@@ -51,6 +53,7 @@ internal object PluginRuntime {
     private val log = Logger.withTag("PluginRuntime")
     private val json = Json { ignoreUnknownKeys = true }
     private val scraperSemaphore = Semaphore(MAX_CONCURRENT_PLUGIN_STREAM_LOOKUPS)
+    private val backgroundSemaphore = Semaphore(MAX_BACKGROUND_PLUGIN_LOOKUPS)
     private val searchPaused = MutableStateFlow(false)
 
     fun setSearchPaused(paused: Boolean) {
@@ -73,7 +76,12 @@ internal object PluginRuntime {
                 json.decodeFromString<Map<String, JsonElement>>(scraperSettingsJson)
             }.getOrElse { emptyMap() }
 
-            return scraperSemaphore.withPermit {
+            val permits = if (currentCoroutineContext()[BackgroundPluginLookupKey] != null) {
+                backgroundSemaphore
+            } else {
+                scraperSemaphore
+            }
+            return permits.withPermit {
                 withContext(pluginDispatcher) {
                     withTimeout(pluginExecutionTimeoutMs(scraperId)) {
                         executePluginInternal(

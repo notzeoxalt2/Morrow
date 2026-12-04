@@ -349,6 +349,7 @@ fun DesktopDetailHero(
                             label = "Download",
                             icon = Icons.Rounded.Download,
                             onClick = download,
+                            pinned = true,
                         )
                     },
                 ),

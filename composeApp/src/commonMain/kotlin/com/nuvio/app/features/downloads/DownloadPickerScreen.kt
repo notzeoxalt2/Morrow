@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -22,14 +23,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import com.nuvio.app.core.ui.NuvioAsyncImage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -173,6 +182,8 @@ fun DownloadPickerScreen(
     val allOptions = remember(uiState.groups) {
         uiState.groups.flatMap { group -> group.streams.mapNotNull { it.toDownloadOption() } }
             .distinctBy { it.stream.playableDirectUrl ?: it.stream.streamLabel + it.provider }
+            // Mirrors of the same file (same provider, size and quality) are one choice for the user.
+            .distinctBy { if (it.sizeBytes != null) "${it.provider}|${it.sizeBytes}|${it.qualityP}" else it.stream.playableDirectUrl ?: it.stream.streamLabel }
     }
     val providers = remember(allOptions) {
         allOptions.groupingBy { it.provider }.eachCount().entries
@@ -182,6 +193,15 @@ fun DownloadPickerScreen(
         allOptions.filter { selectedProvider == null || it.provider == selectedProvider }.sortedForDownload()
     }
     val deferred = StreamsRepository.deferredCount("movies", uiState) + StreamsRepository.deferredCount("anime", uiState)
+    val queued = remember(launch.videoId) { mutableStateListOf<String>() }
+    // The player checks the fastest providers first; the best download sources (full files with
+    // sizes) are mostly in the later groups, so the picker asks every provider straight away.
+    LaunchedEffect(deferred) {
+        if (deferred > 0) {
+            if (StreamsRepository.deferredCount("movies", uiState) > 0) StreamsRepository.loadMoreProviders("movies")
+            if (StreamsRepository.deferredCount("anime", uiState) > 0) StreamsRepository.loadMoreProviders("anime")
+        }
+    }
     val heading = buildString {
         append(launch.title)
         if (launch.seasonNumber != null && launch.episodeNumber != null) {
@@ -223,14 +243,41 @@ fun DownloadPickerScreen(
                     stream = target,
                 )
                 NuvioToastController.show(result.toastMessage())
+                (stream.playableDirectUrl ?: stream.streamLabel).let { if (it !in queued) queued.add(it) }
             }
         }
     }
 
+    val bg = MaterialTheme.colorScheme.background
+    val artwork = launch.background ?: launch.episodeThumbnail ?: launch.poster
+    // No Surface above this screen, so set the text colour here or it defaults to black on black.
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+    Box(modifier = modifier.fillMaxSize().background(bg)) {
+    // The title's artwork behind the list, faded like the info page's hero.
+    if (artwork != null) {
+        NuvioAsyncImage(
+            model = artwork,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+            alpha = 0.55f,
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0f to bg, 0.45f to bg.copy(alpha = 0.85f), 1f to bg.copy(alpha = 0.35f),
+                ),
+            ),
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(0f to Color.Transparent, 0.6f to bg.copy(alpha = 0.6f), 1f to bg),
+            ),
+        )
+    }
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding(),
     ) {
         Row(
@@ -241,6 +288,16 @@ fun DownloadPickerScreen(
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
             }
             Column(modifier = Modifier.weight(1f)) {
+                val logo = launch.logo?.takeIf { it.isNotBlank() }
+                if (logo != null) {
+                    NuvioAsyncImage(
+                        model = logo,
+                        contentDescription = launch.title,
+                        modifier = Modifier.height(48.dp).widthIn(max = 280.dp),
+                        alignment = Alignment.CenterStart,
+                        contentScale = ContentScale.Fit,
+                    )
+                }
                 Text("Download", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Text(
                     heading,
@@ -292,7 +349,11 @@ fun DownloadPickerScreen(
                 }
             }
             items(shown) { option ->
-                DownloadOptionRow(option = option, onClick = { enqueue(option.stream) })
+                DownloadOptionRow(
+                    option = option,
+                    queued = (option.stream.playableDirectUrl ?: option.stream.streamLabel) in queued,
+                    onClick = { enqueue(option.stream) },
+                )
             }
             item {
                 Row(
@@ -316,6 +377,8 @@ fun DownloadPickerScreen(
             }
         }
     }
+    }
+    }
 }
 
 @Composable
@@ -338,7 +401,7 @@ private fun ProviderChip(label: String, selected: Boolean, onClick: () -> Unit) 
 }
 
 @Composable
-private fun DownloadOptionRow(option: DownloadOption, onClick: () -> Unit) {
+private fun DownloadOptionRow(option: DownloadOption, queued: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
@@ -346,7 +409,7 @@ private fun DownloadOptionRow(option: DownloadOption, onClick: () -> Unit) {
             .padding(horizontal = 16.dp)
             .widthIn(max = 900.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(colors.surfaceVariant.copy(alpha = 0.5f))
+            .background(colors.surface.copy(alpha = 0.62f))
             .border(1.dp, colors.outline.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -370,6 +433,10 @@ private fun DownloadOptionRow(option: DownloadOption, onClick: () -> Unit) {
             )
         }
         Spacer(Modifier.width(12.dp))
-        Icon(Icons.Rounded.Download, contentDescription = "Download", tint = colors.onSurface)
+        Icon(
+            if (queued) Icons.Rounded.Check else Icons.Rounded.Download,
+            contentDescription = if (queued) "Queued" else "Download",
+            tint = if (queued) colors.primary else colors.onSurface,
+        )
     }
 }

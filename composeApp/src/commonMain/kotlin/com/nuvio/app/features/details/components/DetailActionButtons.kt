@@ -56,6 +56,8 @@ data class DetailSecondaryAction(
     val isActive: Boolean = false,
     val onClick: () -> Unit = {},
     val onLongClick: (() -> Unit)? = null,
+    /** Always shown next to the "⋯" button instead of inside its menu. */
+    val pinned: Boolean = false,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -84,7 +86,9 @@ fun DetailActionButtons(
         animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
         label = "detail_action_menu_progress",
     )
-    val hasSecondaryActions = secondaryActions.isNotEmpty()
+    val pinnedActions = secondaryActions.filter { it.pinned }
+    val menuActions = secondaryActions.filterNot { it.pinned }
+    val hasSecondaryActions = menuActions.isNotEmpty()
 
     Box(
         modifier = modifier
@@ -144,9 +148,25 @@ fun DetailActionButtons(
                 }
             }
 
+            pinnedActions.forEach { action ->
+                Spacer(modifier = Modifier.width(12.dp))
+                DetailIconAction(
+                    label = action.label,
+                    icon = action.icon,
+                    active = action.isActive,
+                    progress = 1f,
+                    size = iconButtonSize,
+                    onClick = {
+                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                        action.onClick()
+                    },
+                    onLongClick = action.onLongClick,
+                )
+            }
+
             if (hasSecondaryActions) {
                 Spacer(modifier = Modifier.width(12.dp))
-                secondaryActions.forEachIndexed { index, action ->
+                menuActions.forEachIndexed { index, action ->
                     Box(
                         modifier = Modifier
                             .width(iconButtonSize * menuProgress)
@@ -177,7 +197,7 @@ fun DetailActionButtons(
                         }
                     }
 
-                    if (index != secondaryActions.lastIndex) {
+                    if (index != menuActions.lastIndex) {
                         Spacer(modifier = Modifier.width(12.dp * menuProgress))
                     }
                 }

@@ -311,18 +311,19 @@ private val movieProviderRanking = listOf(
     "hdhub4u-v2", "vidlink", "punkflix", "castle",
     // Next
     "movies4u", "desiflix", "vidup", "play4u", "framextv", "vidsrcbuzz", "nxsha", "xpass", "vegamovies",
-    "mallumv", "dudefilms", "moviesdrive", "kisskh",
-    "dramachi", "cinemabz", "worldfree4u", "moviesmod-v2", "bollyflix", "purstream", "movix", "rivo",
+    "mallumv", "dudefilms", "moviesdrive", "kisskh", "hdmovie2",
+    "dramachi", "cinemabz", "moviesmod-v2", "bollyflix", "purstream", "movix", "rivo",
     "lookmovie", "fibwatch", "netmirror", "onlykdrama", "kissasian", "frembed", "moonflix",
     "hdhub4u",
-    // Returned nothing on six test titles from a PK connection (2026-12-04): end of the ranked list.
-    "moviebox", "vidbolt",
 )
 
 /** Slow hosts and rarely-returning providers: always last. */
 private val movieProvidersLast = setOf(
-    "allmovieland", "hdtoday", "desicinemas", "devideosrc", "streamingunity", "vidspark", "hdmovie2",
+    "allmovieland", "hdtoday", "desicinemas", "devideosrc", "streamingunity", "vidspark",
     "cloudypk", "q62", "movieblast", "downloadhub",
+    // Can't answer from here (2026-12-04): MovieBox is region-blocked (406 on every host), VidBolt's
+    // resolver is behind a Cloudflare block, WorldFree4u's files sit behind a link-protector.
+    "moviebox", "vidbolt", "worldfree4u",
     // Foreign-language sources: only via "Load more", after English and Hindi ones.
     "kkphim", "moflix", "filmpalast", "cinecalidad", "pelispedia", "cuevana3",
     "liangzi", "baofeng", "ikun", "modu",

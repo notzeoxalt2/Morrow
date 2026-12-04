@@ -2570,6 +2570,7 @@ private fun ConfiguredMetaSections(
                                 label = "Download",
                                 icon = Icons.Rounded.Download,
                                 onClick = download,
+                                pinned = true,
                             ))
                         }
                     },
