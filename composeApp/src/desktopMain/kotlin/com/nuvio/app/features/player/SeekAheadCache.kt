@@ -223,6 +223,26 @@ internal object SeekAheadCache {
                 return true
             }
             val start = parsed?.first ?: 0L
+            // Matroska players read tags/chapters/index from the END of the file while opening.
+            // Without range support that part arrives only after the whole download (hours for a
+            // 20 GB file), so the player sat on "Buffering…". Answer those tail lookups at once
+            // with 416: the demuxer treats it as "element unavailable" and starts playing.
+            if (parsed != null && !e.finished && total - start <= TAIL_PROBE_BYTES &&
+                start > e.downloaded + TAIL_PROBE_BYTES && isMatroska(e)
+            ) {
+                log.i { "Seek cache: tail lookup at ${start}/${total} not downloaded yet; answering 416" }
+                out.write(
+                    ("HTTP/1.1 416 Range Not Satisfiable
+Content-Range: bytes */$total
+" +
+                        "Content-Length: 0
+Connection: close
+
+").toByteArray(StandardCharsets.UTF_8),
+                )
+                out.flush()
+                return true
+            }
             val end = parsed?.second ?: (total - 1)
             val length = if (total == 0L) 0L else end - start + 1
             val sb = StringBuilder()
@@ -257,6 +277,15 @@ internal object SeekAheadCache {
             entry?.let { it.readers.decrementAndGet(); it.touch() }
         }
     }
+
+    private const val TAIL_PROBE_BYTES = 64L * 1024 * 1024
+
+    private fun isMatroska(e: Entry): Boolean = e.downloaded >= 4 && runCatching {
+        RandomAccessFile(e.file, "r").use { raf ->
+            val b = ByteArray(4); raf.readFully(b)
+            b[0] == 0x1A.toByte() && b[1] == 0x45.toByte() && b[2] == 0xDF.toByte() && b[3] == 0xA3.toByte()
+        }
+    }.getOrDefault(false)
 
     private fun parseRange(rangeHeader: String?, total: Long): Pair<Long, Long>? {
         if (rangeHeader.isNullOrBlank() || total <= 0) return null
