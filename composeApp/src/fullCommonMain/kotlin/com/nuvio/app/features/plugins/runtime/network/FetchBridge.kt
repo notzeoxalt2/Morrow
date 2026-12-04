@@ -27,7 +27,10 @@ internal class FetchBridge : HostModule {
             val headersJson = args.getOrNull(2)?.toString() ?: "{}"
             val body = args.getOrNull(3)?.toString() ?: ""
             val followRedirects = args.getOrNull(4) as? Boolean ?: true
-            val timeoutMs = (args.getOrNull(5) as? Number)?.toLong()?.coerceIn(1_000L, 20_000L) ?: 5_000L
+            // 29 providers never pass a timeout; 5 s dropped their slower mirror requests on busy
+            // phones (AnimeSalt: 1 stream instead of 7). Providers hand back results as soon as
+            // they have them, so a longer ceiling only costs time on requests that would fail.
+            val timeoutMs = (args.getOrNull(5) as? Number)?.toLong()?.coerceIn(1_000L, 20_000L) ?: 10_000L
             try {
                 withTimeoutOrNull(timeoutMs) {
                     if (SharedPluginFetchCache.isShareable(url, method)) {
