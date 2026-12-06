@@ -548,8 +548,9 @@ object EpisodeStreamPrefetcher {
             val providerGroups = pluginScrapers.toPluginProviderGroups(
                 repositories = pluginUiState.repositories,
                 groupByRepository = false,
-            ).prioritizeStreamLookups()
+            ).prioritizeStreamLookups(animeFirst = isAnime)
                 .cartoonProvidersFirst(isCartoon = !isAnime && meta?.genres.isAnimationGenre())
+                .hindiBatches()
             // Background while something is playing: a few providers at a time (best first),
             // so it never competes with the episode on screen.
             val semaphore = Semaphore(BACKGROUND_PREFETCH_CONCURRENCY)

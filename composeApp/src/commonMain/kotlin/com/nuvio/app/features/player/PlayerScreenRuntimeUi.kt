@@ -633,7 +633,11 @@ internal fun PlayerScreenRuntime.RenderPlayerRuntimeUi() {
                     playerControllerSourceUrl = surfaceSource?.sourceUrl
                 },
                 onSnapshot = { snapshot ->
-                    if (surfaceSource?.sourceUrl != activeSourceUrl) return@PlatformPlayerSurface
+                    // Compare with the URL the surface actually plays: for a torrent that is the
+                    // local P2P URL, not activeSourceUrl, and dropping its snapshots meant the end
+                    // of playback (and everything else) never reached the player screen.
+                    val expectedSurfaceUrl = if (activeTorrentInfoHash != null) p2pResolvedSourceUrl else activeSourceUrl
+                    if (surfaceSource?.sourceUrl != expectedSurfaceUrl) return@PlatformPlayerSurface
                     playbackSnapshot = snapshot
                     releaseScrubPinIfReached(snapshot)
                     if (!snapshot.isLoading) initialLoadCompleted = true
@@ -1002,7 +1006,9 @@ private fun PlayerScreenRuntime.handlePlayerControlsEvent(type: String, value: D
             }
         }
         "hideChrome" -> {
-            controlsVisible = false
+            // Once playback has ended the controls stay up: hiding them leaves a black
+            // last frame with no way back.
+            if (!playbackSnapshot.isEnded) controlsVisible = false
         }
         "keepChromeVisible" -> {
             controlsVisible = true

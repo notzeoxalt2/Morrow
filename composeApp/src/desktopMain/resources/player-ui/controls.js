@@ -879,6 +879,16 @@ const setImageSource = (element, source) => {
   return url;
 };
 
+// True once the video has played to its end (mpv keeps the last frame, often black,
+// and pauses). The controls then stay up with the cursor visible, and the "You're
+// watching" pause screen (which hides the back button and timeline) is not used, so
+// the viewer always has Back / Replay / Next instead of a black screen.
+let playbackEnded = false;
+const PLAYBACK_END_TOLERANCE_MS = 1500;
+const isPlaybackAtEnd = (durationMs, positionMs, paused, loading) => Boolean(
+  durationMs > 0 && paused && !loading && positionMs >= durationMs - PLAYBACK_END_TOLERANCE_MS,
+);
+
 const resetPauseMetadataTimer = () => {
   window.clearTimeout(pauseMetadataTimer);
   pauseMetadataTimer = 0;
@@ -888,7 +898,7 @@ const resetPauseMetadataTimer = () => {
 
 const syncPauseMetadataTimer = showOpening => {
   const durationMs = Math.max(0, Number(state.durationMs) || 0);
-  const eligible = Boolean(!state.isPlaying && !state.isLoading && durationMs > 0 && !showOpening);
+  const eligible = Boolean(!state.isPlaying && !state.isLoading && durationMs > 0 && !showOpening && !playbackEnded);
   const key = eligible ? `${Math.round(durationMs)}:${state.title || ""}:${state.pauseOverlayEpisodeInfo || ""}` : "";
   if (!eligible) {
     resetPauseMetadataTimer();
@@ -2437,6 +2447,7 @@ const clearChromeAutoHideTimer = () => {
 
 const shouldHideCursorForIdleChrome = () => Boolean(
   !playbackErrorText() &&
+  !playbackEnded &&
   !state.controlsVisible,
 );
 
@@ -2547,6 +2558,7 @@ const renderChrome = () => {
   const showError = renderPlaybackError();
   root.classList.toggle("pip-mode", Boolean(state.isInPip));
   if (!state.isInPip && isPipLocked) setPipLocked(false);
+  root.classList.toggle("playback-ended", playbackEnded);
   root.classList.toggle("chrome-hidden", Boolean(showError || !state.controlsVisible));
   syncHiddenCursor();
   const showOpening = renderOpeningOverlay(showError);
@@ -2836,7 +2848,7 @@ const sendKeyboardVolume = delta => {
 
 const setChromeVisibleFromKeyboard = (visible, { focusAction = false } = {}) => {
   if (playbackErrorText()) return false;
-  const nextVisible = Boolean(visible);
+  const nextVisible = Boolean(visible || playbackEnded);
   if (state.controlsVisible !== nextVisible) {
     state = { ...state, controlsVisible: nextVisible };
     renderChrome();
@@ -2856,7 +2868,8 @@ const setChromeVisibleFromKeyboard = (visible, { focusAction = false } = {}) => 
 
 const toggleChrome = () => {
   if (playbackErrorText()) return;
-  const nextControlsVisible = !state.controlsVisible;
+  const nextControlsVisible = !state.controlsVisible || playbackEnded;
+  if (nextControlsVisible === Boolean(state.controlsVisible)) return;
   if (nextControlsVisible) {
     chromeAutoHideActivity += 1;
   } else {
@@ -3493,6 +3506,11 @@ window.playerUpdate = update => {
   const loading = Boolean(update.loading || update.isLoading);
   const playbackStateChanged = isPlaying !== Boolean(state.isPlaying);
   const loadingChanged = loading !== Boolean(state.isLoading);
+  const nativePositionMs = Math.round((Number(update.position) || 0) * 1000);
+  const ended = isPlaybackAtEnd(durationMs, nativePositionMs, !nativeIsPlaying, loading);
+  const endedChanged = ended !== playbackEnded;
+  playbackEnded = ended;
+  const forceChromeForEnd = ended && !state.isLocked && !state.controlsVisible;
   lastNativeIsPlaying = nativeIsPlaying;
   if (pendingIsPlaying !== null && nativeIsPlaying === pendingIsPlaying) {
     pendingIsPlaying = null;
@@ -3509,7 +3527,18 @@ window.playerUpdate = update => {
     volumeLevel,
     audioTracks,
     subtitleTracks,
+    controlsVisible: forceChromeForEnd ? true : state.controlsVisible,
   };
+  if (endedChanged || forceChromeForEnd) {
+    if (ended) {
+      clearChromeAutoHideTimer();
+      resetPauseMetadataTimer();
+      root.classList.remove("pause-screen-active");
+      pauseMetadataOverlay.classList.remove("visible");
+      pauseMetadataOverlay.setAttribute("aria-hidden", "true");
+      if (forceChromeForEnd) send("keepChromeVisible", 0);
+    }
+  }
   if (typeof volumeLevel === "number" && volumeLevel > 0) {
     preMuteVolumeLevel = volumeLevel;
   }
@@ -3523,7 +3552,8 @@ window.playerUpdate = update => {
   // Native playback ticks arrive twice a second. Keep those ticks to the seek
   // bar and clock; rebuilding all player chrome on every tick makes clicks,
   // fullscreen transitions and scrubbing feel delayed on slower PCs.
-  if (durationChanged || playbackStateChanged || loadingChanged || audioTracksChanged || subtitleTracksChanged) {
+  if (durationChanged || playbackStateChanged || loadingChanged || audioTracksChanged || subtitleTracksChanged ||
+      endedChanged || forceChromeForEnd) {
     renderChrome();
   } else {
     setProgress(positionMs, durationMs, bufferedPositionMs);
@@ -3553,6 +3583,9 @@ window.playerControls = nextState => {
     isPlaying: currentPlaybackState,
     volumeLevel: currentVolumeLevel ?? nextState.volumeLevel,
   };
+  if (playbackEnded && !state.isLocked && !state.controlsVisible) {
+    state = { ...state, controlsVisible: true };
+  }
   if (typeof state.volumeLevel === "number" && state.volumeLevel > 0) {
     preMuteVolumeLevel = state.volumeLevel;
   }

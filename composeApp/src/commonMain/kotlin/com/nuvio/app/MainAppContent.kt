@@ -40,6 +40,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
@@ -1581,6 +1582,39 @@ internal fun MainAppContent(
             selectedContinueWatchingForActions = item
         }
 
+        // Desktop: Escape goes back like the back button. A focused field (search box)
+        // only loses focus on the first press; the window ignores Escape that a dialog,
+        // popup or the player's own controls already used.
+        var desktopContentHasFocus by remember { mutableStateOf(false) }
+        if (isDesktop) {
+            val escapeBack by rememberUpdatedState<() -> Boolean> {
+                if (desktopContentHasFocus) {
+                    focusManager.clearFocus(force = true)
+                    true
+                } else {
+                    val routeAtRequest = navController.currentRoute
+                    if (routeAtRequest is PlayerRoute) {
+                        val playerBack = registeredPlayerSystemBack
+                            ?.takeIf { (route, _) -> route == routeAtRequest }
+                            ?.second
+                        playerBack?.invoke()
+                        playerBack != null
+                    } else {
+                        navController.popBackStack()
+                    }
+                }
+            }
+            DisposableEffect(Unit) {
+                val handler: () -> Boolean = { escapeBack() }
+                com.nuvio.app.core.ui.DesktopEscapeBack.handler = handler
+                onDispose {
+                    if (com.nuvio.app.core.ui.DesktopEscapeBack.handler === handler) {
+                        com.nuvio.app.core.ui.DesktopEscapeBack.handler = null
+                    }
+                }
+            }
+        }
+
         AppUpdaterHost(
             controller = appUpdaterController,
             modifier = Modifier.fillMaxSize(),
@@ -1589,6 +1623,7 @@ internal fun MainAppContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.nuvio.colors.background)
+                    .onFocusChanged { desktopContentHasFocus = it.hasFocus }
                     .handleMouseBackForward(
                         onBack = { navController.popBackStack() },
                         onForward = {},

@@ -209,10 +209,21 @@ fun main(args: Array<String>) {
                     },
                 )
                 val uninstallFullscreenShortcuts = installDesktopAppFullscreenShortcuts(window)
+                val uninstallEscapeBack = installDesktopEscapeBack(
+                    window = window,
+                    isFullscreen = { fullscreenController.isFullscreen(window, windowState) },
+                    exitFullscreen = {
+                        fullscreenController.toggle(window, windowState)
+                        DesktopWindowModeStorage.saveWasFullscreen(
+                            fullscreenController.isFullscreen(window, windowState),
+                        )
+                    },
+                )
                 val untrackMaximizedBounds = window.trackMaximizedBoundsForCurrentScreen()
                 onDispose {
                     fullscreenController.dispose(window)
                     uninstallFullscreenShortcuts()
+                    uninstallEscapeBack()
                     untrackMaximizedBounds()
                     unregisterFullscreenToggle()
                 }
@@ -256,6 +267,43 @@ fun main(args: Array<String>) {
             }
         }
     }
+}
+
+// Escape = back. This runs after the focused component has handled the key, so an
+// Escape that Compose already used (a dialog, a popup, a menu) is left alone; only an
+// unused Escape leaves fullscreen first, then goes back like the back button.
+// The player's controls live in an embedded WebView that handles Escape itself while
+// it has keyboard focus; this covers the player when the focus is on the app window.
+private fun installDesktopEscapeBack(
+    window: java.awt.Window,
+    isFullscreen: () -> Boolean,
+    exitFullscreen: () -> Unit,
+): () -> Unit {
+    val processor = java.awt.KeyEventPostProcessor { event ->
+        if (event.id != java.awt.event.KeyEvent.KEY_PRESSED ||
+            event.keyCode != java.awt.event.KeyEvent.VK_ESCAPE ||
+            event.isConsumed ||
+            event.modifiersEx != 0
+        ) {
+            return@KeyEventPostProcessor false
+        }
+        val source = event.component
+        val sourceWindow = source as? java.awt.Window ?: javax.swing.SwingUtilities.getWindowAncestor(source)
+        if (sourceWindow !== window) return@KeyEventPostProcessor false
+        val handled = runCatching {
+            if (isFullscreen()) {
+                exitFullscreen()
+                true
+            } else {
+                com.nuvio.app.core.ui.DesktopEscapeBack.dispatch()
+            }
+        }.getOrDefault(false)
+        if (handled) event.consume()
+        handled
+    }
+    val focusManager = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
+    focusManager.addKeyEventPostProcessor(processor)
+    return { focusManager.removeKeyEventPostProcessor(processor) }
 }
 
 private fun configureDesktopChrome() {

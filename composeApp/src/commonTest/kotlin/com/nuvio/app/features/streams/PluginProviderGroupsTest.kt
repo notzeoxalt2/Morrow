@@ -32,7 +32,7 @@ class PluginProviderGroupsTest {
         }.toPluginProviderGroups(repositories = emptyList(), groupByRepository = false)
 
         assertEquals(
-            listOf("4khdhub", "desiflix", "dramachi", "other", "moviebox"),
+            listOf("4khdhub", "moviebox", "desiflix", "dramachi", "other"),
             groups.prioritizeStreamLookups().map { it.scrapers.single().id },
         )
     }
@@ -48,9 +48,24 @@ class PluginProviderGroupsTest {
         ).single()
 
         assertEquals(
-            listOf("4khdhub", "desiflix", "dramachi", "other", "moviebox"),
+            listOf("4khdhub", "moviebox", "desiflix", "dramachi", "other"),
             listOf(group).prioritizeStreamLookups().single().scrapers.map { it.id },
         )
+    }
+
+    @Test fun everyBatchOfTwelveIsEightHindiThenFourOthers() {
+        val hindi = listOf("4khdhub", "moviebox", "hdhub4u-v2", "movies4u", "netmirror", "moviesdrive", "yupflix",
+            "movieshunt", "desiflix", "bollyflix")
+        val others = listOf("vidnest", "bingr", "vidlink", "castle", "movy", "vidrift")
+        val groups = (others + hindi).map { id ->
+            scraper("https://$id.example/manifest.json").copy(id = id, name = id)
+        }.toPluginProviderGroups(repositories = emptyList(), groupByRepository = false)
+
+        val order = groups.prioritizeStreamLookups().hindiBatches().map { it.scrapers.single().id }
+
+        assertEquals(hindi.take(8) + others.take(4), order.take(12))
+        // Second batch: the 2 Hindi left, then the 2 others left.
+        assertEquals(hindi.drop(8) + others.drop(4), order.drop(12))
     }
 
     @Test fun sameProviderIdFromDifferentRepositoriesRemainsSeparate() {

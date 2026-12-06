@@ -1021,6 +1021,38 @@ std::vector<unsigned char> bgr0ToBmp(const unsigned char *pixels, int width, int
     return bmp;
 }
 
+// ---- Seek cache on disk ----
+// Everything watched stays in a temp file (mpv cache-on-disk) so jumping back anywhere in the
+// episode is instant, without holding it in RAM. Put on the fixed drive with the most free space
+// (keeps a nearly full C: out of it); mpv deletes the file when playback ends. Empty = no room.
+inline std::string playerDiskCacheDir() {
+    static std::string chosen = [] {
+        std::string best;
+        ULONGLONG bestFree = 0;
+        DWORD drives = GetLogicalDrives();
+        for (int i = 0; i < 26; ++i) {
+            if (!(drives & (1u << i))) continue;
+            char root[4] = {char('A' + i), ':', '\\', 0};
+            if (GetDriveTypeA(root) != DRIVE_FIXED) continue;
+            ULARGE_INTEGER freeBytes{};
+            if (!GetDiskFreeSpaceExA(root, &freeBytes, nullptr, nullptr)) continue;
+            if (freeBytes.QuadPart <= bestFree) continue;
+            std::string dir = std::string(root) + "MorrowCache";
+            CreateDirectoryA(dir.c_str(), nullptr);
+            dir += "\\player";
+            CreateDirectoryA(dir.c_str(), nullptr);
+            DWORD attrs = GetFileAttributesA(dir.c_str());
+            if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY)) continue;
+            best = dir;
+            bestFree = freeBytes.QuadPart;
+        }
+        // Needs room for a whole 4K episode plus headroom for the rest of the system.
+        if (bestFree < 12ull * 1024 * 1024 * 1024) return std::string();
+        return best;
+    }();
+    return chosen;
+}
+
 // ---- Timeline preview diagnostics: %LOCALAPPDATA%\Morrow\logs\preview.log (kept small) ----
 inline std::string previewLogPath() {
     const char *localAppData = std::getenv("LOCALAPPDATA");
@@ -2692,10 +2724,20 @@ private:
             // Bigger network reads + read-ahead keep high-bitrate 4K remux streams fed.
             setMpvOptionStringLocked("stream-buffer-size", "4MiB");
             setMpvOptionStringLocked("demuxer-readahead-secs", "30");
-            // Up to 768 MB of video sat in RAM while playing. 192 MB ahead still holds the 30 s
-            // read-ahead of a 4K remux (~50 Mbps); 64 MB behind covers a quick jump back.
-            setMpvOptionStringLocked("demuxer-max-bytes", "192MiB");
-            setMpvOptionStringLocked("demuxer-max-back-bytes", "64MiB");
+            // 256 MB ahead + 256 MB behind (was 512 + 256 before 1.1.57, then 192 + 64). 64 MB behind
+            // was only ~10 s of a 4K file, so every jump back re-downloaded; 256 MB keeps the last
+            // few minutes of a 1080p file (~40 s of a 4K remux) for instant back/forward seeks.
+            const std::string diskCacheDir = playerDiskCacheDir();
+            if (!diskCacheDir.empty()) {
+                // On disk, not RAM: keep up to 8 GB already watched (a whole 4K episode) + 1 GB ahead.
+                setMpvOptionStringLocked("cache-on-disk", "yes");
+                setMpvOptionStringLocked("cache-dir", diskCacheDir.c_str());
+                setMpvOptionStringLocked("demuxer-max-bytes", "1GiB");
+                setMpvOptionStringLocked("demuxer-max-back-bytes", "8GiB");
+            } else {
+                setMpvOptionStringLocked("demuxer-max-bytes", "256MiB");
+                setMpvOptionStringLocked("demuxer-max-back-bytes", "256MiB");
+            }
             setMpvOptionStringLocked("demuxer-seekable-cache", "yes");
             setMpvOptionStringLocked("cache-secs", "36000");
             // Per-seek flags (exact / keyframes) decide precision; "no" conflicted with +exact.

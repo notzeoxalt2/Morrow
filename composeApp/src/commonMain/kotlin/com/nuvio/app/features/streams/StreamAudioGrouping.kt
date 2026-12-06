@@ -88,7 +88,11 @@ internal fun List<AddonStreamGroup>.providerSections(
 
 /** Keep the user's preferred anime sources at the front of both chips and results. */
 internal fun List<AddonStreamGroup>.sortedForProviderView(selectedFilter: String?): List<AddonStreamGroup> =
-    sortedWith(compareBy<AddonStreamGroup> { group ->
+    sortedWith(compareBy<AddonStreamGroup>(
+        // No-seek-only providers at the bottom, Hindi dubs on top.
+        { if (it.onlyNoSeekLinks()) 1 else 0 },
+        { if (it.streams.isNotEmpty() || it.isLoading) -it.hindiTier() else 0 },
+    ).thenBy { group ->
         if (selectedFilter != "category:anime" || !group.matchesSourceCategory("anime")) {
             2
         } else {

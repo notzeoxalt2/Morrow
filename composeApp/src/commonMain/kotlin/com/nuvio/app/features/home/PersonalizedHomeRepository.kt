@@ -45,6 +45,8 @@ object PersonalizedHomeRepository {
     private const val POSTER = "https://image.tmdb.org/t/p/w342"
     private const val BACKDROP = "https://image.tmdb.org/t/p/w1280"
     private const val ROW_LIMIT = 20
+    private const val PERSONAL_ROW_PREFIX = "morrow-for-you:"
+    internal const val ANIME_ROW_PREFIX = "morrow-anime:"
     private const val REFRESH_INTERVAL_MS = 30 * 60 * 1000L
 
     private val _sections = MutableStateFlow<List<HomeCatalogSection>>(emptyList())
@@ -231,14 +233,76 @@ object PersonalizedHomeRepository {
             newEpisodes, comedies, hooked, genreRows.getOrNull(2), kdrama, thrills,
             languageRows.getOrNull(1), stillWorthIt, rewatch, loveThese,
         )
+        val animeRows = animeTabRows(key, today, dayIndex)
         val rows = ordered.awaitAll().filterNotNull()
         // Drop items repeated in earlier rows.
         val used = mutableSetOf<String>()
-        rows.mapNotNull { section ->
+        val personal = rows.mapNotNull { section ->
             val unique = section.items.filter { used.add(it.stableKey()) }
             val minimum = if (section.title.startsWith("Top 10")) 5 else 8
             if (unique.size < minimum) null else section.copy(items = unique, availableItemCount = unique.size)
         }
+        val usedAnime = mutableSetOf<String>()
+        val animeSections = animeRows.awaitAll().filterNotNull().mapNotNull { section ->
+            val unique = section.items.filter { usedAnime.add(it.stableKey()) }
+            if (unique.size < 8) null else section.copy(items = unique, availableItemCount = unique.size)
+        }
+        animeSections + personal
+    }
+
+    /** Popular anime with Hindi dubs (verified TMDB ids), shown first on the Anime tab. */
+    private val hindiDubbedAnimeIds = listOf(
+        46260, 31910, 95479, 85937, 37854, 60572, 12971, 62715, 13916, 1429, 65930, 73223,
+        127532, 114410, 120089, 70881, 63926, 46298, 105009, 67667, 65733, 207468, 240411,
+    )
+
+    /**
+     * Crunchyroll-style catalogue for the Anime tab: Hindi dubs first, then this season, trending,
+     * top rated, genres, movies, classics and cartoons. Keyed [ANIME_ROW_PREFIX] so they appear on
+     * the Anime tab only, never on Home.
+     */
+    private fun kotlinx.coroutines.CoroutineScope.animeTabRows(
+        key: String,
+        today: String,
+        dayIndex: Int,
+    ): List<kotlinx.coroutines.Deferred<HomeCatalogSection?>> {
+        val jp = "with_genres=16&with_origin_country=JP"
+        val year = today.take(4).toIntOrNull() ?: 2026
+        val month = today.drop(5).take(2).toIntOrNull() ?: 1
+        val seasonStart = (if (month > 4) "$year-${(month - 4).toString().padStart(2, '0')}" else "${year - 1}-${(month + 8).toString().padStart(2, '0')}") + "-01"
+        val page3 = 1 + dayIndex % 3
+        fun a(rowKey: String, title: String, url: String, type: String = "tv", shuffle: Int? = dayIndex, minVotes: Int = 40, minRating: Double = 6.5) =
+            async {
+                row(rowKey, title, url, type, emptySet(), shuffle, ROW_LIMIT, minVotes, minRating, allowKids = true, keyPrefix = ANIME_ROW_PREFIX)
+            }
+        val hindi = async {
+            val results = hindiDubbedAnimeIds.map { id ->
+                async {
+                    fetch("$TMDB/tv/$id?api_key=$key")?.let { o ->
+                        // Detail answers list genres as objects; the row parser reads discover-style genre_ids.
+                        val genreIds = o["genres"]?.jsonArray?.mapNotNull { it.jsonObject["id"] }.orEmpty()
+                        JsonObject(o + ("genre_ids" to JsonArray(genreIds)) + ("media_type" to kotlinx.serialization.json.JsonPrimitive("tv")))
+                    }
+                }
+            }.awaitAll().filterNotNull()
+            rowFrom("hindidub", "Popular in Hindi Dub", results, "tv", emptySet(), null, 30, 20, 6.0, true, ANIME_ROW_PREFIX)
+        }
+        return listOf(
+            hindi,
+            a("season", "Popular This Season", "$TMDB/discover/tv?api_key=$key&$jp&air_date.gte=$seasonStart&sort_by=popularity.desc", shuffle = null, minVotes = 10, minRating = 0.0),
+            a("trending", "Trending Anime", "$TMDB/discover/tv?api_key=$key&$jp&sort_by=popularity.desc&vote_count.gte=100", shuffle = null),
+            a("new", "New Anime", "$TMDB/discover/tv?api_key=$key&$jp&first_air_date.gte=${year - 1}-01-01&sort_by=popularity.desc", shuffle = null, minVotes = 15, minRating = 6.0),
+            a("toprated", "Top Rated Anime", "$TMDB/discover/tv?api_key=$key&$jp&sort_by=vote_average.desc&vote_count.gte=800", minRating = 7.5),
+            a("action", "Action & Adventure Anime", "$TMDB/discover/tv?api_key=$key&with_genres=16,10759&with_origin_country=JP&sort_by=popularity.desc&vote_count.gte=150&page=$page3"),
+            a("fantasy", "Fantasy & Isekai", "$TMDB/discover/tv?api_key=$key&with_genres=16,10765&with_origin_country=JP&sort_by=popularity.desc&vote_count.gte=100&page=$page3"),
+            a("comedy", "Comedy Anime", "$TMDB/discover/tv?api_key=$key&with_genres=16,35&with_origin_country=JP&sort_by=popularity.desc&vote_count.gte=100"),
+            a("drama", "Drama & Romance Anime", "$TMDB/discover/tv?api_key=$key&with_genres=16,18&with_origin_country=JP&sort_by=popularity.desc&vote_count.gte=100"),
+            a("mystery", "Mystery & Psychological Anime", "$TMDB/discover/tv?api_key=$key&with_genres=16,9648&with_origin_country=JP&sort_by=popularity.desc&vote_count.gte=60"),
+            a("movies", "Anime Movies", "$TMDB/discover/movie?api_key=$key&$jp&sort_by=popularity.desc&vote_count.gte=200", type = "movie"),
+            a("classics", "Anime Classics", "$TMDB/discover/tv?api_key=$key&$jp&first_air_date.lte=2009-12-31&sort_by=vote_count.desc&vote_count.gte=300"),
+            a("gems", "Hidden Gems", "$TMDB/discover/tv?api_key=$key&$jp&sort_by=vote_average.desc&vote_count.gte=150&vote_count.lte=900&page=$page3", minRating = 7.6),
+            a("cartoons", "Cartoon Favourites", "$TMDB/discover/tv?api_key=$key&with_genres=16&with_origin_country=US|IN|GB|FR|CA&sort_by=popularity.desc&vote_count.gte=150", minRating = 6.0),
+        )
     }
 
     private fun tvGenreFor(genre: Int): Int = when (genre) {
@@ -296,8 +360,25 @@ object PersonalizedHomeRepository {
         minVotes: Int = 80,
         minRating: Double = 6.0,
         allowKids: Boolean = false,
+        keyPrefix: String = PERSONAL_ROW_PREFIX,
     ): HomeCatalogSection? {
         val results = fetch(url)?.get("results") as? JsonArray ?: return null
+        return rowFrom(key, title, results, defaultType, exclude, shuffleSeed, limit, minVotes, minRating, allowKids, keyPrefix)
+    }
+
+    private fun rowFrom(
+        key: String,
+        title: String,
+        results: List<kotlinx.serialization.json.JsonElement>,
+        defaultType: String,
+        exclude: Set<String>,
+        shuffleSeed: Int?,
+        limit: Int,
+        minVotes: Int,
+        minRating: Double,
+        allowKids: Boolean,
+        keyPrefix: String,
+    ): HomeCatalogSection? {
         var items = results.mapNotNull { element ->
             val o = element as? JsonObject ?: return@mapNotNull null
             val type = o["media_type"]?.jsonPrimitive?.contentOrNull ?: defaultType
@@ -335,7 +416,7 @@ object PersonalizedHomeRepository {
         items = items.take(limit)
         if (items.isEmpty()) return null
         return HomeCatalogSection(
-            key = "morrow-for-you:$key",
+            key = "$keyPrefix$key",
             title = title,
             subtitle = "",
             addonName = "Morrow",

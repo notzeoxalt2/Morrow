@@ -1,5 +1,6 @@
 package com.nuvio.app.features.player
 
+import com.nuvio.app.features.streams.hindiFirstNoSeekLast
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +63,7 @@ fun PlayerSourcesPanel(
     val tokens = MaterialTheme.nuvio
     val addonGroups = streamsUiState.groups
         .sortedBy { com.nuvio.app.features.streams.providerDisplayName(it.addonName).lowercase() }
+        .hindiFirstNoSeekLast()
     LaunchedEffect(visible, addonGroups, streamsUiState.selectedFilter) {
         if (
             visible &&

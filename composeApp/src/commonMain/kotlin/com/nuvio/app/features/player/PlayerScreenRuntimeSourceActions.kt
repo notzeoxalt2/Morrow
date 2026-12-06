@@ -546,7 +546,9 @@ private fun PlayerScreenRuntime.saveDirectStreamForReuse(
 internal fun PlayerScreenRuntime.seekOrSwitchForSeek(targetMs: Long, force: Boolean = false): Boolean {
     val current = playbackSnapshot.positionMs
     val farJump = kotlin.math.abs(targetMs - current) > 30_000L
-    if (!force && !(farJump && isKnownUnseekableUrl(activeSourceUrl))) return false
+    // Already downloaded ahead (or just behind): the player seeks inside its own cache, no reload.
+    val alreadyLoaded = targetMs >= current - 30_000L && targetMs <= playbackSnapshot.bufferedPositionMs
+    if (!force && !(farJump && !alreadyLoaded && isKnownUnseekableUrl(activeSourceUrl))) return false
     val activeUrl = activeSourceUrl
     val allStreams = sourceStreamsState.groups.flatMap { it.streams } +
         com.nuvio.app.features.streams.StreamsRepository.uiState.value.groups.flatMap { it.streams }

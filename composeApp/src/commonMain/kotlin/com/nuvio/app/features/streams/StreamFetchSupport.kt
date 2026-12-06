@@ -305,25 +305,28 @@ internal fun List<PluginScraper>.toPluginProviderGroups(
 
 // Ranked from measured results (playable streams, playback speed, load time). The first 12 are
 // the first batch on the streams screen; "Load more providers" walks the same order 12 at a time.
+// Batches are filled 8 Hindi + 4 others by hindiBatches(); this order decides who comes first on
+// each side. Hindi order from Hindi links found on Inception, Pathaan and Mirzapur (2026-12-06);
+// MovieBox right after 4KHDHub on request.
 private val movieProviderRanking = listOf(
-    // First batch (best 12)
-    "4khdhub", "vidnest", "vidrift", "movy", "bingr", "movieshunt", "yupflix", "zxcstream",
-    "hdhub4u-v2", "vidlink", "punkflix", "castle",
-    // Next
-    "movies4u", "desiflix", "vidup", "play4u", "framextv", "vidsrcbuzz", "nxsha", "xpass", "vegamovies",
-    "mallumv", "dudefilms", "moviesdrive", "kisskh", "hdmovie2",
-    "dramachi", "cinemabz", "moviesmod-v2", "bollyflix", "purstream", "movix", "rivo",
-    "lookmovie", "fibwatch", "netmirror", "onlykdrama", "kissasian", "frembed", "moonflix",
-    "hdhub4u",
+    // Hindi
+    "4khdhub", "moviebox", "hdhub4u-v2", "movies4u", "netmirror", "moviesdrive", "yupflix", "movieshunt",
+    "desiflix", "bollyflix", "moviesmod-v2", "vegamovies", "dudefilms", "tamilblasters", "mallumv",
+    "hdmovie2", "cinemabz", "hdhub4u",
+    // Others, best first
+    "vidnest", "bingr", "vidlink", "castle", "movy", "vidrift", "zxcstream", "punkflix",
+    "lookmovie", "allmovieland", "vidup", "xpass", "framextv", "play4u", "kisskh", "dramachi",
+    "purstream", "movix", "rivo", "fibwatch", "onlykdrama", "kissasian", "frembed", "moonflix",
+    "vidsrcbuzz", "nxsha",
 )
 
 /** Slow hosts and rarely-returning providers: always last. */
 private val movieProvidersLast = setOf(
     "allmovieland", "hdtoday", "desicinemas", "devideosrc", "streamingunity", "vidspark",
     "cloudypk", "q62", "movieblast", "downloadhub",
-    // Can't answer from here (2026-12-04): MovieBox is region-blocked (406 on every host), VidBolt's
-    // resolver is behind a Cloudflare block, WorldFree4u's files sit behind a link-protector.
-    "moviebox", "vidbolt", "worldfree4u",
+    // Can't answer from here (2026-12-04): VidBolt's resolver is behind a Cloudflare block,
+    // WorldFree4u's files sit behind a link-protector.
+    "vidbolt", "worldfree4u",
     // Foreign-language sources: only via "Load more", after English and Hindi ones.
     "kkphim", "moflix", "filmpalast", "cinecalidad", "pelispedia", "cuevana3",
     "liangzi", "baofeng", "ikun", "modu",
@@ -390,13 +393,53 @@ private val dedicatedCartoonProviderIds = setOf("toonstream", "cartoonsarea", "t
 
 internal fun PluginScraper.isDedicatedCartoonProvider(): Boolean = rankId() in dedicatedCartoonProviderIds
 
+/** Hindi anime providers that also carry cartoons (probe 2026-12-06: Ben 10, Oggy, Doraemon). */
+private val hindiCartoonProviderIds = setOf(
+    "animesalt", "multimovies", "subdubanime", "piratexplay", "saltanime", "ag48anime",
+)
+
+/** Run for cartoon titles in the first batch: cartoon sites plus Hindi anime providers with cartoons. */
+internal fun PluginScraper.isCartoonCapable(): Boolean =
+    isDedicatedCartoonProvider() || rankId() in hindiCartoonProviderIds
+
+/** Providers whose streams are (mostly) Hindi dubs. Used to fill each batch with 8 Hindi + 4 others. */
+private val hindiProviderIds = setOf(
+    // Movies / series
+    "4khdhub", "hdhub4u-v2", "hdhub4u", "yupflix", "movies4u", "moviesdrive", "bollyflix", "moviesmod-v2",
+    "desiflix", "vegamovies", "netmirror", "tamilblasters", "dudefilms", "mallumv", "hdmovie2", "cinemabz",
+    "moviebox", "movieshunt",
+    // Anime / cartoons
+    "animesalt", "saltanime", "animedekho", "subdubanime", "animedubhindi", "multimovies", "toonstream",
+    "animevilla", "anixohindi", "piratexplay", "yumezone", "ag48anime", "gokuhd", "rareanimes",
+    "aniclover", "anizone", "animeheaven",
+)
+
+internal fun PluginScraper.isHindiProvider(): Boolean =
+    rankId() in hindiProviderIds || name.contains("hindi", ignoreCase = true)
+
+/**
+ * Each batch of 12 = the next 8 Hindi providers (in rank order) + the next 4 others, so Hindi dubs
+ * come first in every batch, for movies, series, cartoons and anime alike. When one side runs out
+ * the other fills the batch.
+ */
+internal fun List<PluginProviderGroup>.hindiBatches(hindiPerBatch: Int = 8, batchSize: Int = 12): List<PluginProviderGroup> {
+    val hindi = ArrayDeque(filter { group -> group.scrapers.any { it.isHindiProvider() } })
+    val others = ArrayDeque(filterNot { group -> group.scrapers.any { it.isHindiProvider() } })
+    val out = ArrayList<PluginProviderGroup>(size)
+    while (hindi.isNotEmpty() || others.isNotEmpty()) {
+        repeat(hindiPerBatch) { (hindi.removeFirstOrNull() ?: others.removeFirstOrNull())?.let(out::add) }
+        repeat(batchSize - hindiPerBatch) { (others.removeFirstOrNull() ?: hindi.removeFirstOrNull())?.let(out::add) }
+    }
+    return out
+}
+
 /** Cartoon sites only declare "anime", so a western cartoon (Ben 10, Oggy...) never ran them. They
  * look titles up by TMDB id like any movie/TV provider, so add them for Animation titles. */
 internal fun List<PluginScraper>.withCartoonSites(isCartoon: Boolean): List<PluginScraper> {
     if (!isCartoon) return this
     val have = mapTo(HashSet()) { it.id }
     val sites = com.nuvio.app.features.plugins.PluginRepository.getEnabledScrapersForType("anime")
-        .filter { it.isDedicatedCartoonProvider() && it.id !in have }
+        .filter { it.isCartoonCapable() && it.id !in have }
     return this + sites
 }
 
@@ -407,7 +450,7 @@ private fun PluginScraper.isCartoonTagged(): Boolean =
 internal fun List<PluginProviderGroup>.cartoonProvidersFirst(isCartoon: Boolean): List<PluginProviderGroup> =
     if (!isCartoon) this else sortedBy { group ->
         when {
-            group.scrapers.any { it.isDedicatedCartoonProvider() } -> 0
+            group.scrapers.any { it.isCartoonCapable() } -> 0
             group.scrapers.any { it.isCartoonTagged() } -> 1
             else -> 2
         }
@@ -746,7 +789,10 @@ internal fun List<StreamItem>.sortedForGroupedDisplay(): List<StreamItem> =
     sortedWith(
         compareBy<StreamItem>(
             { providerDisplayName(it.addonName).lowercase() },
+            // Hindi audio first, then links that can seek, then quality.
+            { !it.isHindiStream() },
             { it.isOtherLanguageStream() },
+            { it.isKnownUnseekable() && it.behaviorHints.morrowSeekUrl == null },
             // Highest quality first within a provider (4K, then 1080p, ...), regardless of server.
             { -streamQualityRank(it) },
             { it.sourceName.orEmpty().lowercase() },

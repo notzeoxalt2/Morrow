@@ -403,12 +403,12 @@ object StreamsRepository {
         val providerSectionById = pluginProviderGroups.associate { group ->
             // Cartoon sites ship as anime providers; for a cartoon they belong in the first batch,
             // not the anime section that starts later.
-            val cartoonForCartoon = isCartoonTitle && group.scrapers.any { it.isDedicatedCartoonProvider() }
+            val cartoonForCartoon = isCartoonTitle && group.scrapers.any { it.isCartoonCapable() }
             group.addonId to if (!cartoonForCartoon && group.scrapers.any { it.isAnimeProvider() }) "anime" else "movies"
         }
         sectionOrder = pluginProviderGroups
             .groupBy { providerSectionById.getValue(it.addonId) }
-            .mapValues { (_, groups) -> groups.map { it.addonId to it.scrapers.size.coerceAtLeast(1) } }
+            .mapValues { (_, groups) -> groups.hindiBatches().map { it.addonId to it.scrapers.size.coerceAtLeast(1) } }
         primarySection = if (isAnime) "anime" else "movies"
         val firstRelease = nextBatch(primarySection, emptySet())
         val deferredAtStart = pluginProviderGroups.map { it.addonId }.toSet() - firstRelease

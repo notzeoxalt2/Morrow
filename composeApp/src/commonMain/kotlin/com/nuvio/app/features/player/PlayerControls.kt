@@ -1043,7 +1043,18 @@ internal fun PlayPauseControlButton(
             .padding(metrics.playButtonPadding),
         contentAlignment = Alignment.Center,
     ) {
-        if (isBuffering) {
+        // Like Netflix: a seek inside what's already downloaded is instant, so don't flash the
+        // spinner for the few hundred ms the player is busy; only show it for a real wait.
+        var showSpinner by remember { mutableStateOf(isBuffering) }
+        LaunchedEffect(isBuffering) {
+            if (isBuffering) {
+                kotlinx.coroutines.delay(600)
+                showSpinner = true
+            } else {
+                showSpinner = false
+            }
+        }
+        if (showSpinner) {
             com.nuvio.app.core.ui.NetflixSpinner(size = iconSize)
         } else {
             Icon(

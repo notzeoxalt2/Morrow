@@ -350,3 +350,36 @@ internal fun AddonStreamGroup.isHindiGroup(): Boolean =
         } * 2 >= streams.size)
 
 private val HINDI_STREAM_WORD = Regex("\\bhindi\\b",RegexOption.IGNORE_CASE)
+private val HINDI_STREAM_TAG = Regex("\\bhindi\\b|\\[HI]|\\bhin\\b", RegexOption.IGNORE_CASE)
+private val LANGUAGE_SEPARATORS = Regex("[,;|/\\s()\\[\\]{}]+")
+
+/** A link with Hindi audio: declared by the provider, or labelled Hindi / [HI] (multi-audio included). */
+internal fun StreamItem.isHindiStream(): Boolean =
+    declaredAudioLanguage?.split(LANGUAGE_SEPARATORS)?.any { token ->
+        token.equals("hi", true) || token.equals("hin", true) || token.equals("hindi", true)
+    } == true ||
+        listOfNotNull(name, title, description).any { HINDI_STREAM_TAG.containsMatchIn(it) }
+
+/** 2 = Hindi-dub provider, 1 = has some Hindi links, 0 = none. */
+internal fun AddonStreamGroup.hindiTier(): Int = when {
+    isHindiGroup() -> 2
+    streams.any { it.isHindiStream() } -> 1
+    else -> 0
+}
+
+/** Every link this provider gave can't seek (and has no seekable copy of the same file). */
+internal fun AddonStreamGroup.onlyNoSeekLinks(): Boolean =
+    streams.isNotEmpty() && streams.all { it.isKnownUnseekable() && it.behaviorHints.morrowSeekUrl == null }
+
+/**
+ * The order providers are shown in: providers with seekable links first, Hindi before the rest;
+ * providers whose every link is "No seek" go to the bottom (Hindi first there too).
+ * Stable, so the order within each tier is kept.
+ */
+internal fun List<AddonStreamGroup>.hindiFirstNoSeekLast(): List<AddonStreamGroup> =
+    sortedWith(
+        compareBy<AddonStreamGroup>(
+            { if (it.onlyNoSeekLinks()) 1 else 0 },
+            { if (it.streams.isNotEmpty() || it.isLoading) -it.hindiTier() else 0 },
+        ),
+    )

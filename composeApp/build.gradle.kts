@@ -1357,6 +1357,13 @@ compose.desktop {
             // known source of native crashes in the AWT window thread on some GPU drivers.
             "-Dsun.java2d.d3d=false",
             "-Dsun.java2d.noddraw=true",
+            // Memory: cap the Java heap (default is 1/4 of RAM, and it never shrank back) and
+            // hand unused heap back to Windows every 30 s while idle or watching.
+            "-Xmx1536m",
+            "-XX:+UseG1GC",
+            "-XX:G1PeriodicGCInterval=30000",
+            "-XX:MinHeapFreeRatio=10",
+            "-XX:MaxHeapFreeRatio=30",
             "--add-opens=java.desktop/java.awt=ALL-UNNAMED",
             "--add-opens=java.desktop/sun.lwawt=ALL-UNNAMED",
             "--add-opens=java.desktop/sun.lwawt.macosx=ALL-UNNAMED",

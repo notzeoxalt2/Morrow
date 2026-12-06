@@ -162,6 +162,7 @@ actual object AppUpdaterPlatform {
     }
 
     private fun launchInstaller(updateFile: File) {
+        if (currentOs == DesktopUpdaterOs.WINDOWS && launchSilentWindowsMsiUpdate(updateFile)) return
         val command = when (currentOs) {
             DesktopUpdaterOs.WINDOWS -> windowsInstallerCommand(updateFile)
             DesktopUpdaterOs.MACOS -> listOf("open", updateFile.absolutePath)
@@ -175,6 +176,46 @@ actual object AppUpdaterPlatform {
         }
         ProcessBuilder(command).start()
     }
+
+    // The MSI is per-user (perUserInstall = true), so msiexec needs no elevation
+    // and /passive installs it with only a progress bar: no wizard, no buttons.
+    // The install has to wait until this process (and anything it started from
+    // the install folder) has exited, otherwise its files are locked, so the
+    // work is handed to a detached PowerShell script that waits, installs into
+    // the folder the app currently runs from, and starts the new Morrow.exe.
+    private fun launchSilentWindowsMsiUpdate(updateFile: File): Boolean = runCatching {
+        if (!updateFile.extension.equals("msi", ignoreCase = true)) return@runCatching false
+        val launcher = windowsLauncherPath(
+            jpackageAppPath = System.getProperty(jpackageAppPathProperty),
+            processCommand = ProcessHandle.current().info().command().orElse(null),
+        )
+        val script = File(updatesDir(), "install-update.ps1")
+        val log = File(updatesDir(), "install-update.log")
+        val body = windowsSilentUpdateScript(
+            msiPath = updateFile.absolutePath,
+            logPath = log.absolutePath,
+            launcherPath = launcher?.absolutePath,
+            installDir = launcher?.parentFile?.absolutePath,
+            currentPid = ProcessHandle.current().pid(),
+        )
+        // UTF-8 with BOM so Windows PowerShell 5.1 reads non-ASCII paths correctly.
+        script.writeBytes(utf8Bom + body.toByteArray(Charsets.UTF_8))
+        ProcessBuilder(
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+            script.absolutePath,
+        )
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+        true
+    }.getOrDefault(false)
 
     private fun scheduleAppExit() {
         thread(name = "nuvio-updater-exit", isDaemon = true) {
@@ -241,6 +282,55 @@ internal fun windowsInstallerCommand(updateFile: File): List<String> {
     }
 
     return listOf("msiexec", "/i", updateFile.absolutePath)
+}
+
+private val utf8Bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+
+// Only an installed launcher (Morrow.exe) can be relaunched; a dev run from
+// java.exe has no install folder to update.
+internal fun windowsLauncherPath(jpackageAppPath: String?, processCommand: String?): File? {
+    val candidate = jpackageAppPath?.takeIf { it.isNotBlank() }
+        ?: processCommand?.takeIf { it.isNotBlank() }
+        ?: return null
+    val file = File(candidate)
+    val name = file.name.lowercase(Locale.ROOT)
+    if (name == "java.exe" || name == "javaw.exe" || !name.endsWith(".exe")) return null
+    return file.takeIf { it.isFile }
+}
+
+private fun psQuote(value: String): String = "'" + value.replace("'", "''") + "'"
+
+// Waits for the app to exit, installs the MSI silently into the same folder
+// (a major upgrade does not remember a custom folder picked in the wizard),
+// then starts the app again. The old app is started even if msiexec failed,
+// so the user is never left with nothing running.
+internal fun windowsSilentUpdateScript(
+    msiPath: String,
+    logPath: String,
+    launcherPath: String?,
+    installDir: String?,
+    currentPid: Long,
+): String {
+    val d = "$"
+    val exe = launcherPath?.let(::psQuote) ?: "${d}null"
+    val dir = installDir?.trimEnd('\\')?.let(::psQuote) ?: "${d}null"
+    return listOf(
+        "${d}ErrorActionPreference = 'SilentlyContinue'",
+        "${d}msi = ${psQuote(msiPath)}",
+        "${d}log = ${psQuote(logPath)}",
+        "${d}exe = $exe",
+        "${d}dir = $dir",
+        "Wait-Process -Id $currentPid -Timeout 120",
+        "if (${d}dir) {",
+        "  ${d}prefix = ${d}dir + '\\'",
+        "  ${d}left = @(Get-Process | Where-Object { ${d}_.Path -and ${d}_.Path.StartsWith(${d}prefix, [System.StringComparison]::OrdinalIgnoreCase) })",
+        "  if (${d}left.Count -gt 0) { ${d}left | Wait-Process -Timeout 20; ${d}left | Stop-Process -Force }",
+        "}",
+        "${d}msiArgs = @('/i', ('\"' + ${d}msi + '\"'), '/passive', '/norestart', '/l*v', ('\"' + ${d}log + '\"'))",
+        "if (${d}dir) { ${d}msiArgs += ('INSTALLDIR=\"' + ${d}dir + '\"') }",
+        "Start-Process -FilePath 'msiexec.exe' -ArgumentList ${d}msiArgs -Wait",
+        "if (${d}exe -and (Test-Path -LiteralPath ${d}exe)) { Start-Process -FilePath ${d}exe }",
+    ).joinToString("\r\n", postfix = "\r\n")
 }
 
 internal enum class LinuxInstallMethod {

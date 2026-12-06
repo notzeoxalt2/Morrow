@@ -77,6 +77,8 @@ internal fun HomeMediaFilter.matchesItem(type: String, id: String?): Boolean =
     matchesContentType(type) || (this == HomeMediaFilter.Anime && isAnimeId(id))
 
 internal fun HomeMediaFilter.matchesSection(section: HomeCatalogSection): Boolean {
+    // Morrow's anime catalogue rows belong to the Anime tab only.
+    if (section.key.startsWith(PersonalizedHomeRepository.ANIME_ROW_PREFIX)) return this == HomeMediaFilter.Anime
     if (this != HomeMediaFilter.Anime) return matchesContentType(section.target.contentType)
     if (matchesContentType(section.target.contentType)) return true
     if (ANIME_WORD.containsMatchIn(section.title) || ANIME_WORD.containsMatchIn(section.subtitle)) return true

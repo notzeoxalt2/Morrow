@@ -107,10 +107,11 @@ import nuvio.composeapp.generated.resources.tracking_lists_update_failed
 import org.jetbrains.compose.resources.stringResource
 
 private const val HoverPreviewCloseDelayMillis = 280L
-private const val HoverPreviewEnterDurationMillis = 200
+private const val HoverPreviewEnterDurationMillis = 240
 private const val HoverPreviewExitDurationMillis = 170
 private const val HoverTrailerExtractionDebounceMillis = 1_000L
-private val HoverPreviewWidth = 420.dp
+// Compact on purpose: a big card covered half the row.
+private val HoverPreviewWidth = 300.dp
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -314,13 +315,13 @@ internal fun HomePosterHoverPreview(
                             durationMillis = HoverPreviewEnterDurationMillis,
                             easing = NuvioTokens.Motion.emphasized,
                         ),
-                        initialScale = 0.9f,
+                        initialScale = 0.96f,
                     ) + slideInVertically(
                         animationSpec = tween(
                             durationMillis = HoverPreviewEnterDurationMillis,
                             easing = NuvioTokens.Motion.decelerate,
                         ),
-                        initialOffsetY = { height -> height / 18 },
+                        initialOffsetY = { height -> height / 48 },
                     ),
                     exit = fadeOut(
                         animationSpec = tween(HoverPreviewExitDurationMillis),
@@ -448,9 +449,9 @@ private fun HomePosterPreviewCard(
                     contentDescription = stringResource(Res.string.poster_logo_content_description, item.name),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = NuvioTokens.Space.s18, bottom = NuvioTokens.Space.s14)
-                        .width(180.dp)
-                        .height(52.dp),
+                        .padding(start = NuvioTokens.Space.s12, bottom = NuvioTokens.Space.s10)
+                        .width(130.dp)
+                        .height(38.dp),
                     alignment = Alignment.CenterStart,
                     contentScale = ContentScale.Fit,
                     clipToBounds = false,
@@ -461,8 +462,8 @@ private fun HomePosterPreviewCard(
                     text = item.name,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(horizontal = NuvioTokens.Space.s18, vertical = NuvioTokens.Space.s16),
-                    style = MaterialTheme.typography.headlineLarge,
+                        .padding(horizontal = NuvioTokens.Space.s12, vertical = NuvioTokens.Space.s10),
+                    style = MaterialTheme.typography.titleLarge,
                     color = tokens.colors.textPrimary,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
@@ -478,16 +479,16 @@ private fun HomePosterPreviewCard(
 
         Column(
             modifier = Modifier.padding(
-                start = NuvioTokens.Space.s18,
-                top = NuvioTokens.Space.s14,
-                end = NuvioTokens.Space.s18,
-                bottom = NuvioTokens.Space.s18,
+                start = NuvioTokens.Space.s12,
+                top = NuvioTokens.Space.s10,
+                end = NuvioTokens.Space.s12,
+                bottom = NuvioTokens.Space.s12,
             ),
-            verticalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s10),
+            verticalArrangement = Arrangement.spacedBy(NuvioTokens.Space.s6),
         ) {
             Text(
                 text = item.previewMetadataLine(),
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 color = tokens.colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -500,7 +501,7 @@ private fun HomePosterPreviewCard(
                 ?.let { genres ->
                     Text(
                         text = genres,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = tokens.colors.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -510,9 +511,9 @@ private fun HomePosterPreviewCard(
             item.description?.takeIf { it.isNotBlank() }?.let { description ->
                 Text(
                     text = description,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = tokens.colors.textPrimary,
-                    maxLines = 3,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -527,7 +528,7 @@ private fun HomePosterPreviewCard(
                     // Netflix-style round white play button.
                     Box(
                         modifier = Modifier
-                            .size(NuvioTokens.Space.s40)
+                            .size(32.dp)
                             .clip(CircleShape)
                             .background(Color.White)
                             .clickable(onClick = onClick),
@@ -543,7 +544,7 @@ private fun HomePosterPreviewCard(
                                 },
                             ),
                             tint = Color.Black,
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
 
@@ -561,7 +562,7 @@ private fun HomePosterPreviewCard(
                         active = isWatched,
                         progress = 1f,
                         onClick = onWatchedClick,
-                        size = NuvioTokens.Space.s40,
+                        size = 32.dp,
                     )
 
                     DetailIconAction(
@@ -574,14 +575,14 @@ private fun HomePosterPreviewCard(
                         active = isSaved,
                         progress = 1f,
                         onClick = onSaveClick,
-                        size = NuvioTokens.Space.s40,
+                        size = 32.dp,
                     )
 
                     Spacer(modifier = Modifier.weight(1f))
 
                     Box(
                         modifier = Modifier
-                            .size(NuvioTokens.Space.s40)
+                            .size(32.dp)
                             .clip(CircleShape)
                             .border(1.dp, Color.White.copy(alpha = 0.55f), CircleShape)
                             .clickable(onClick = onClick),
@@ -591,7 +592,7 @@ private fun HomePosterPreviewCard(
                             imageVector = Icons.Filled.KeyboardArrowDown,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }

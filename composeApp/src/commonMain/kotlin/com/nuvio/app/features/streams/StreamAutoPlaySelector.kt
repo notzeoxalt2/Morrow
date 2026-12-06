@@ -22,8 +22,7 @@ object StreamAutoPlaySelector {
                 group.streams.any { stream -> stream.isAddonDebridCandidate && stream.isDirectDebridStream }
         }
         if (installedOrder.isEmpty()) {
-            return (directDebridEntries + remainingEntries)
-                .sortedByDescending { it.isHindiGroup() && (it.streams.isNotEmpty() || it.isLoading) }
+            return (directDebridEntries + remainingEntries).hindiFirstNoSeekLast()
         }
 
         val (addonEntries, pluginEntries) = remainingEntries.partition { group ->
@@ -38,8 +37,7 @@ object StreamAutoPlaySelector {
                 .thenBy { pluginEntries.indexOf(it) }
         )
         // Hindi-dub providers first (stable, so the order within each part is kept).
-        return (directDebridEntries + orderedAddons + orderedPlugins)
-            .sortedByDescending { it.isHindiGroup() && (it.streams.isNotEmpty() || it.isLoading) }
+        return (directDebridEntries + orderedAddons + orderedPlugins).hindiFirstNoSeekLast()
     }
 
     fun selectAutoPlayStream(
